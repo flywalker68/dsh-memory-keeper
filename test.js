@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import {
   localDate, dayShift, scanDiaries, dirSizeKb, parseSchedule,
   scanHandnotes, scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
-  pruneBackups, parseRelations,
+  pruneBackups, parseRelations, parseFacts,
 } from './lib/state.js'
 import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables } from './lib/search.js'
 
@@ -830,4 +830,22 @@ test('package.json：无 BOM 且是合法 JSON（DSH 会直接解析它，坏一
   const p = JSON.parse(raw)
   assert.ok(p.name && p.version && p.main, 'name/version/main 必须存在')
   assert.ok(p.exports && p.exports['.'], 'exports["."] 必须指向入口')
+})
+
+test('parseFacts 解析〔说话:〕来源分级（2026-12-01 加）', () => {
+  const cfg = makeCfg()
+  try {
+    writeFileSync(join(cfg.memoryDir, '14-事实行.md'), [
+      '- **2026-12-01** · 〔事实:F101〕〔记录:2026-12-01〕〔生效:2026-12-01〕〔状态:现行〕〔说话:用户〕主人说他喜欢茉莉花茶 〔来源:12-进行中.md:1〕',
+      '- **2026-12-01** · 〔事实:F102〕〔记录:2026-12-01〕〔生效:2026-12-01〕〔状态:现行〕〔说话:AI〕人家推断主人最近压力大 〔来源:12-进行中.md:2〕',
+      '- **2026-12-01** · 〔事实:F103〕〔记录:2026-12-01〕〔状态:现行〕没有说话字段的老格式 〔来源:13-重要记忆.md:3〕',
+    ].join('\n'))
+    const facts = parseFacts(cfg.memoryDir, '2026-12-01')
+    const byId = Object.fromEntries(facts.map((f) => [f.id, f]))
+    assert.equal(byId.F101.speaker, '用户')
+    assert.equal(byId.F102.speaker, 'AI')
+    assert.equal(byId.F103.speaker, '') // 缺字段 = 空（兼容旧格式）
+  } finally {
+    clean(cfg)
+  }
 })
