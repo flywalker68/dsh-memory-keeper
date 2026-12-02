@@ -1,4 +1,4 @@
-﻿# bench22-adapter
+# bench22-adapter
 
 Bench 2.2（大肥鱼记忆系统挑战赛）的 `System` 适配器。
 

@@ -11,7 +11,7 @@ import {
   scanHandnotes, scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
   pruneBackups, parseRelations, parseFacts,
 } from './lib/state.js'
-import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables } from './lib/search.js'
+import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge } from './lib/search.js'
 
 const makeCfg = () => {
   const root = mkdtempSync(join(tmpdir(), 'mk-'))
@@ -848,4 +848,24 @@ test('parseFacts 解析〔说话:〕来源分级（2026-12-01 加）', () => {
   } finally {
     clean(cfg)
   }
+})
+
+test('rrfMerge 时间衰减（recencyHalfLife）', () => {
+  const word = [
+    { file: 'a.md', line: 1, text: '旧事', date: '2026-01-01' },
+    { file: 'b.md', line: 2, text: '新事', date: '2026-12-01' },
+  ]
+  // 关闭（默认）：保持词面顺序
+  const off = rrfMerge(word, [], 10)
+  assert.equal(off[0].line, 1)
+  // 开 30 天半衰：新事（1 天）应该排到旧事（335 天）前面
+  const on = rrfMerge(word, [], 10, 60, { halfLifeDays: 30, today: '2026-12-02' })
+  assert.equal(on[0].line, 2)
+  // 没日期的块不惩罚（两轮都应保留）
+  const noDate = [
+    { file: 'c.md', line: 3, text: '无日期', },
+    { file: 'd.md', line: 4, text: '无日期2', },
+  ]
+  const r = rrfMerge(noDate, [], 10, 60, { halfLifeDays: 30, today: '2026-12-02' })
+  assert.equal(r.length, 2)
 })
