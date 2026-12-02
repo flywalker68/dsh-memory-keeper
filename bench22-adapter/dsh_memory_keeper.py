@@ -206,7 +206,12 @@ class MemoryKeeper(System):
             idxs = [i for i in range(b * 10, min(n, b * 10 + 10)) if i in want]
             if not idxs:
                 continue
-            vs = self.gw.embed([self.chunks[i]["text"] for i in idxs], "ingest", tag)
+            vs = None
+            try:
+                vs = self.gw.embed([self.chunks[i]["text"] for i in idxs], "ingest", tag)
+            except Exception:
+                # 网关不可用（安装检查/网络异常）→ 跳过这批向量，检索走纯 BM25（2026-12-02 加）
+                continue
             for i, v in zip(idxs, vs):
                 a = np.asarray(v, dtype=np.float32)
                 self.vecs[i] = a / (np.linalg.norm(a) or 1.0)
@@ -279,18 +284,22 @@ class MemoryKeeper(System):
 
         word = self._word_scores(question, before)
 
-        q = np.asarray(self.gw.embed([question], "retrieve", "q", query=True)[0], dtype=np.float32)
-        q /= (np.linalg.norm(q) or 1.0)
-        sims = []
-        for i, c in enumerate(self.chunks):
-            if before and c["date"] and c["date"] > before:
-                continue
-            v = self.vecs[i]
-            if v is None:
-                continue
-            sims.append((i, float(v @ q)))
-        sims.sort(key=lambda x: -x[1])
-        vec = [i for i, _ in sims[:POOL]]
+        vec: list[int] = []
+        try:
+            q = np.asarray(self.gw.embed([question], "retrieve", "q", query=True)[0], dtype=np.float32)
+            q /= (np.linalg.norm(q) or 1.0)
+            sims = []
+            for i, c in enumerate(self.chunks):
+                if before and c["date"] and c["date"] > before:
+                    continue
+                v = self.vecs[i]
+                if v is None:
+                    continue
+                sims.append((i, float(v @ q)))
+            sims.sort(key=lambda x: -x[1])
+            vec = [i for i, _ in sims[:POOL]]
+        except Exception:
+            vec = []  # 网关不可用 → 纯 BM25（2026-12-02 加）
 
         rrf: dict[int, float] = {}
         for rank, i in enumerate(word):
@@ -299,7 +308,10 @@ class MemoryKeeper(System):
             rrf[i] = rrf.get(i, 0.0) + 1.0 / (RRF_K + rank + 1)
         pool = [i for i, _ in sorted(rrf.items(), key=lambda x: -x[1])[:POOL]]
 
-        res = self.gw.rerank(question, [self.chunks[i]["text"] for i in pool], "retrieve", "rr")
+        try:
+            res = self.gw.rerank(question, [self.chunks[i]["text"] for i in pool], "retrieve", "rr")
+        except Exception:
+            res = None  # 网关不可用 → 降级 RRF 顺序（2026-12-02 加）
         # rerank 可能返回 None / 空（网关失败）——此时降级为 RRF 顺序，不崩（2026-12-02 修）
         if res:
             ranked = sorted(res, key=lambda x: -x["relevance_score"])
