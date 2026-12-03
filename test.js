@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   localDate, dayShift, scanDiaries, dirSizeKb, parseSchedule,
-  scanHandnotes, scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
+  scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
   pruneBackups, parseRelations, parseFacts,
 } from './lib/state.js'
 import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge } from './lib/search.js'
@@ -71,22 +71,6 @@ test('parseSchedule 命中今天/明天', () => {
   } finally { clean(cfg) }
 })
 
-test('scanHandnotes 找出超过 3 天的条目', () => {
-  const cfg = makeCfg()
-  try {
-    writeFileSync(join(cfg.memoryDir, '08-手札.md'), [
-      '## 2026-10-27',
-      '- 今天的心情',
-      '',
-      '## 2026-10-21',
-      '- 很久以前的一条',
-    ].join('\n'))
-    const r = scanHandnotes(cfg.memoryDir, '2026-10-27')
-    assert.equal(r.sections.length, 2)
-    assert.equal(r.stale.length, 1)
-    assert.equal(r.stale[0].date, '2026-10-21')
-  } finally { clean(cfg) }
-})
 
 test('parseRelations 两种写法都认（- **日期** · 正文 / - **日期 · 标题**：正文）', () => {
   const list = parseRelations([
