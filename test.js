@@ -11,7 +11,7 @@ import {
   scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
   pruneBackups, parseRelations, parseFacts,
 } from './lib/state.js'
-import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge } from './lib/search.js'
+import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness } from './lib/search.js'
 
 const makeCfg = () => {
   const root = mkdtempSync(join(tmpdir(), 'mk-'))
@@ -150,14 +150,37 @@ test('buildStatus 正文跨过 200 KB 才提示 memory', () => {
   } finally { clean(cfg) }
 })
 
-test('buildStatus 昨天日记缺、对话未导出时报未导出', () => {
+test('buildStatus 昨天日记缺时报待办（记忆整理）', () => {
   const cfg = makeCfg()
   try {
+    // 先放一篇旧日记，避免走「空库」引导分支
+    mkdirSync(join(cfg.workspace, '日记', '2026-10'), { recursive: true })
+    writeFileSync(join(cfg.workspace, '日记', '2026-10', '2026-10-20.md'), '## 甲\n旧日记\n')
     const r = buildStatus({
       today: '2026-10-27', tomorrow: '2026-10-28',
       workspace: cfg.workspace, memoryDir: cfg.memoryDir, staleDays: 90,
     })
-    assert.ok(r.text.includes('昨天对话：未导出'))
+    assert.ok(r.text.includes('待办（记忆整理）'))
+    assert.ok(r.text.includes('通读昨天的对话'))
+    assert.ok(r.text.includes('收进「重要记忆.md」'))
+    assert.ok(!r.text.includes('每日流程'))
+  } finally { clean(cfg) }
+})
+
+test('buildStatus 空库给起点引导，每日流程只在 dailyFlow 时出现', () => {
+  const cfg = makeCfg()
+  try {
+    const base = {
+      today: '2026-10-27', tomorrow: '2026-10-28',
+      workspace: cfg.workspace, memoryDir: cfg.memoryDir, staleDays: 90,
+    }
+    const first = buildStatus({ ...base, dailyFlow: true })
+    assert.ok(first.text.includes('记忆库还是新的'))
+    assert.ok(first.text.includes('每日流程'))
+    assert.ok(first.text.includes('进行中.md'))
+    const again = buildStatus({ ...base, dailyFlow: false })
+    assert.ok(again.text.includes('记忆库还是新的'))
+    assert.ok(!again.text.includes('每日流程'))
   } finally { clean(cfg) }
 })
 
@@ -170,7 +193,7 @@ test('buildStatus 昨天日记完整时不报对话未导出', () => {
       today: '2026-10-27', tomorrow: '2026-10-28',
       workspace: cfg.workspace, memoryDir: cfg.memoryDir, staleDays: 90,
     })
-    assert.ok(!r.text.includes('昨天对话：未导出'))
+    assert.ok(!r.text.includes('待办（记忆整理）'))
     assert.ok(r.text.includes('昨天 2026-10-26 已写'))
   } finally { clean(cfg) }
 })
@@ -852,4 +875,65 @@ test('rrfMerge 时间衰减（recencyHalfLife）', () => {
   ]
   const r = rrfMerge(noDate, [], 10, 60, { halfLifeDays: 30, today: '2026-12-02' })
   assert.equal(r.length, 2)
+})
+
+test('secondHop 按需补新块（稀有词 + 时间后向跳）', () => {
+  const chunks = [
+    { file: 'a.md', line: 1, text: '主人说搬家前的旧地址是人民路 88 号', date: '2026-10-01' },
+    { file: 'b.md', line: 2, text: '后来改口：人民路那边的地址不用了，新地址是建设路 12 号', date: '2026-11-01' },
+    { file: 'c.md', line: 3, text: '今天天气不错，随便记一条', date: '2026-11-02' },
+  ]
+  const df = {}
+  for (const c of chunks) for (const g of grams(c.text).keys()) df[g] = (df[g] || 0) + 1
+  const index = { chunks, df }
+  const first = [{ file: 'a.md', line: 1, text: chunks[0].text, date: '2026-10-01' }]
+  const hop = secondHop(index, first, { maxAdd: 2 })
+  assert.ok(hop.length >= 1, '应有二跳结果')
+  assert.ok(hop.some((x) => x.file === 'b.md'), '应补到更晚的改口记录')
+})
+
+test('entityOfChunk 只收高辨识度实体', () => {
+  const t1 = entityOfChunk('主人指定自称"人家" 〔钩子：搬家、人民路、汤团〕')
+  assert.ok(t1.includes('搬家') && t1.includes('人民路') && t1.includes('汤团'))
+  assert.ok(!t1.includes('今天'))
+  const t2 = entityOfChunk('他喜欢《JOJO》和「浆水菜」，今天又吃了')
+  assert.ok(t2.includes('JOJO') && t2.includes('浆水菜'))
+  assert.ok(!t2.includes('今天'))
+})
+
+test('entityFetch 按实体名召回，最新优先', () => {
+  const chunks = [
+    { file: 'a.md', line: 1, text: '老贺的木刻画册一直没寄 〔钩子：老贺、木刻画册〕', date: '2026-10-01' },
+    { file: 'b.md', line: 2, text: '老贺后来把画册要回去了', date: '2026-11-01' },
+  ]
+  const index = { chunks, entities: { '老贺': [0, 1] } }
+  const got = entityFetch(index, '老贺的画册呢', { max: 2 })
+  assert.equal(got.length, 2)
+  assert.equal(got[0].line, 2, '日期更新的那条排前面')
+  assert.equal(entityFetch(index, '今天天气', { max: 2 }).length, 0, '没命中实体就不召回')
+})
+
+test('dateFetch 按日期直达，记忆优先于日记', () => {
+  const chunks = [
+    { file: '日记.md', line: 1, text: '今天天气不错', date: '2026-11-08', source: 'diary' },
+    { file: '重要记忆.md', line: 2, text: '把魔鱼爽做成零食', date: '2026-11-08', source: 'memory' },
+    { file: '其他.md', line: 3, text: '别的日子', date: '2026-11-09', source: 'memory' },
+  ]
+  const index = { chunks, byDate: { '2026-11-08': [0, 1], '2026-11-09': [2] } }
+  const got = dateFetch(index, '2026-11-08', '魔鱼爽', { max: 2 })
+  assert.equal(got.length, 2)
+  assert.equal(got[0].file, '重要记忆.md', '同一天记忆条目优先于日记')
+  assert.equal(dateFetch(index, '2026-12-01', '', { max: 2 }).length, 0, '那天没块就返回空')
+})
+
+test('markTopicFreshness 同主题旧条目标历史', () => {
+  const rs = [
+    { file: 'a.md', line: 1, text: '咖啡店改成了人民路分店', date: '2026-11-01' },
+    { file: 'a.md', line: 2, text: '咖啡店现在在新街口', date: '2026-12-01' },
+    { file: 'b.md', line: 3, text: '完全无关的天气记录', date: '2026-12-02' },
+  ]
+  markTopicFreshness(rs)
+  assert.equal(rs[0].history, true, '旧的同主题条目标历史')
+  assert.ok(!rs[1].history, '最新那条不标')
+  assert.ok(!rs[2].history, '无关的不标')
 })

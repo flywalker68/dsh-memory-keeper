@@ -55,8 +55,10 @@ window.__ModuleLoader__.load({
 .mk-chip{padding:4px 11px;border-radius:999px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.12));background:transparent;font:inherit;font-size:12px;cursor:pointer;color:var(--dsw-alias-label-secondary,#57606a)}
 .mk-chip:hover{background:var(--dsw-alias-bg-layer-2,#f6f8fa)}
 .mk-chip.on{background:var(--dsw-alias-bg-layer-2,#f6f8fa);color:inherit;border-color:var(--dsw-alias-border-l2,rgba(0,0,0,.28));font-weight:600}
-.mk-badge.who-big{background:rgba(59,91,219,.13);color:#4c6ef5}
-.mk-badge.who-small{background:rgba(214,51,108,.13);color:#d6336c}
+.mk-badge.who-0{background:rgba(59,91,219,.13);color:#4c6ef5}
+.mk-badge.who-1{background:rgba(214,51,108,.13);color:#d6336c}
+.mk-badge.who-2{background:rgba(16,185,129,.13);color:#0ca678}
+.mk-badge.who-3{background:rgba(180,83,9,.13);color:#b45309}
 .mk-w100{border-left:3px solid #f59f00;padding-left:12px}
 `
 
@@ -91,7 +93,6 @@ window.__ModuleLoader__.load({
       const [tunMsg, setTunMsg] = useState('')
       const [imp, setImp] = useState(null)
       const [tab, setTab] = useState('overview')
-      const [impFilter, setImpFilter] = useState('all')
       const [qwen, setQwen] = useState(null)
       const [keyInput, setKeyInput] = useState('')
       const [qwenMsg, setQwenMsg] = useState('')
@@ -194,22 +195,19 @@ window.__ModuleLoader__.load({
           h('div', null, x.text || x.line || ''),
         ))
       }
-      // 重要的事：整页列出 13 关系片段（按重要度降序），支持按署名筛选 + 内容搜索（纯前端过滤）
+      // 重要的事：整页列出关系片段（按重要度降序），内容搜索（纯前端过滤）
+      // 单用户定位：不按署名筛选；〔署名〕只作为条目 badge 展示（有就显示，没有不显示）
       const impAll = (imp && imp.items) || []
+      const whoTone = (name) => {
+        let hsh = 0
+        for (let i = 0; i < name.length; i++) hsh = (hsh * 31 + name.charCodeAt(i)) >>> 0
+        return 'who-' + (hsh % 4)
+      }
       const impItems = impAll.filter((x) =>
-        (impFilter === 'all' || x.who === impFilter) &&
         (!impQ.trim() || String(x.text || '').includes(impQ.trim())))
-      const chipOf = (id, label) => h('button', {
-        key: id, type: 'button',
-        className: 'mk-chip' + (impFilter === id ? ' on' : ''),
-        onClick: () => setImpFilter(id),
-      }, label)
       const impPage = h('div', { className: 'mk-card' },
         h('h3', null, `重要的事${imp ? `（${impItems.length}${impItems.length === impAll.length ? '' : ' / ' + impAll.length} 条）` : ''}`),
         h('div', { className: 'mk-chips' },
-          chipOf('all', `全部 ${impAll.length}`),
-          chipOf('大肥鱼', `大肥鱼 ${impAll.filter((x) => x.who === '大肥鱼').length}`),
-          chipOf('小肥鱼', `小肥鱼 ${impAll.filter((x) => x.who === '小肥鱼').length}`),
           h('input', {
             className: 'mk-input',
             style: { width: 170, padding: '5px 10px', fontSize: 12 },
@@ -226,11 +224,11 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'mk-meta' },
                   h('span', { className: 'mk-badge' }, x.date),
                   h('span', { className: 'mk-badge' }, `重要度 ${x.weight}`),
-                  x.who ? h('span', { className: 'mk-badge ' + (x.who === '大肥鱼' ? 'who-big' : 'who-small') }, x.who) : (x.age != null ? h('span', null, x.age === 0 ? '今天' : `${x.age} 天前`) : null),
+                  x.who ? h('span', { className: 'mk-badge ' + whoTone(x.who) }, x.who) : (x.age != null ? h('span', null, x.age === 0 ? '今天' : `${x.age} 天前`) : null),
                 ),
                 h('div', { style: { lineHeight: 1.75 } }, x.text),
               ))
-            : h('div', { className: 'mk-none' }, impQ || impFilter !== 'all' ? '没有匹配的条目。' : '还没有关系片段。'))
+            : h('div', { className: 'mk-none' }, impQ ? '没有匹配的条目。' : '还没有关系片段。'))
           : h('div', { className: 'mk-muted' }, '加载中…'),
       )
 
@@ -354,10 +352,10 @@ window.__ModuleLoader__.load({
             h('div', { className: 'mk-muted', style: { marginBottom: 10, fontSize: 12 } },
               '重要记忆不自动淘汰；日记默认只检索最近 6 个月，更老的算忘了、按日期还能翻。'),
             h('div', { className: 'mk-row' },
-              h('span', { className: 'mk-k' }, '人格骨架（05）'),
+              h('span', { className: 'mk-k' }, '人格骨架（自我）'),
               h('span', { className: 'mk-v' }, '每次必读')),
             h('div', { className: 'mk-row' },
-              h('span', { className: 'mk-k' }, '重要记忆（13）'),
+              h('span', { className: 'mk-k' }, '重要记忆'),
               h('span', { className: 'mk-v' }, `${data.relations} 条 · 永不降权`)),
             h('div', { className: 'mk-row' },
               h('span', { className: 'mk-k' }, '日记'),
