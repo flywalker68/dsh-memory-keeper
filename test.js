@@ -258,7 +258,7 @@ test('scanFactConflicts 无日期的普通行不算', () => {
   const cfg = makeCfg()
   try {
     writeFileSync(join(cfg.memoryDir, '05-自我.md'), [
-      '- 称呼：主人',
+      '- 称呼：用户',
       '- 称呼：他',
     ].join('\n'))
     const r = scanFactConflicts(cfg.memoryDir)
@@ -293,8 +293,8 @@ test('scanFactConflicts 带时间的日期也认', () => {
   const cfg = makeCfg()
   try {
     writeFileSync(join(cfg.memoryDir, '01-用户画像.md'), [
-      '- **2026-10-27 20:10** · 称呼：主人',
-      '- **2026-10-28 09:00** · 称呼：主人（新写法）',
+      '- **2026-10-27 20:10** · 称呼：用户',
+      '- **2026-10-28 09:00** · 称呼：用户（新写法）',
     ].join('\n'))
     const r = scanFactConflicts(cfg.memoryDir)
     assert.ok(r.find(x => x.topic === '称呼'))
@@ -346,8 +346,8 @@ test('oldestRelation 取最早一条和认识天数', () => {
   const cfg = makeCfg()
   try {
     writeFileSync(join(cfg.memoryDir, '13-重要记忆.md'), [
-      '- **2026-10-24** · 主人把本子交给人家的那天',
-      '- **2026-10-17** · 主人指定自称"人家"的那天',
+      '- **2026-10-24** · 用户把本子交给助手的那天',
+      '- **2026-10-17** · 用户指定自称"助手"的那天',
       '- **2026-10-21** · 改交接文档被纠正',
     ].join('\n'))
     const r = oldestRelation(cfg.memoryDir, '2026-10-28')
@@ -433,7 +433,7 @@ test('grams 拆中文 bigram 和英文词', () => {
 test('chatChunks 按消息头切块', () => {
   const text = [
     '# 对话',
-    '**10:00 [主人]**',
+    '**10:00 [用户]**',
     '你好呀',
     '**10:01 [我]**',
     '在呢在呢',
@@ -453,8 +453,8 @@ test('readChatChunks 只读最近 N 天', () => {
     const recent = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
     const dir = join(cfg.workspace, '对话记录', recent.slice(0, 7))
     mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, `${recent}.md`), '**10:00 [主人]**\n旧事原文')
-    writeFileSync(join(dir, '2026-09-01.md'), '**10:00 [主人]**\n很早的事')
+    writeFileSync(join(dir, `${recent}.md`), '**10:00 [用户]**\n旧事原文')
+    writeFileSync(join(dir, '2026-09-01.md'), '**10:00 [用户]**\n很早的事')
     const chunks = readChatChunks(cfg.workspace, 7)
     assert.equal(chunks.length, 1)
     assert.ok(chunks[0].text.includes('旧事原文'))
@@ -529,12 +529,12 @@ test('scanStale 跳过被反复提及的片段', () => {
   } finally { clean(cfg) }
 })
 
-test('bumpByUserText 只在主人消息共享 ≥2 个词时 +1', () => {
+test('bumpByUserText 只在用户消息共享 ≥2 个词时 +1', () => {
   const mentions = {}
   const text = '搬家那天拆了 XRH66 那套'
   bumpMentions(mentions, [{ file: 'a.md', text }])
   const before = mentionCount(mentions, 'a.md', text)
-  // 像主人真说到："你上次搬家拆了很多东西吧"（共享 搬家/拆了 等）
+  // 像用户真说到："你上次搬家拆了很多东西吧"（共享 搬家/拆了 等）
   bumpByUserText(mentions, '你上次搬家拆了很多东西吧')
   assert.equal(mentionCount(mentions, 'a.md', text), before + 1)
   // 只提一个词（两个字）→ 不算有效提及
@@ -595,7 +595,7 @@ test('readChatDay 只读指定那天，shiftDate 跨月正确', () => {
   const cfg = makeCfg()
   try {
     mkdirSync(join(cfg.workspace, '对话记录', '2026-10'), { recursive: true })
-    writeFileSync(join(cfg.workspace, '对话记录', '2026-10', '2026-10-30.md'), '**09:00 [主人]**\n早吃了 滑蛋饭\n')
+    writeFileSync(join(cfg.workspace, '对话记录', '2026-10', '2026-10-30.md'), '**09:00 [用户]**\n早吃了 滑蛋饭\n')
     const chunks = readChatDay(cfg.workspace, '2026-10-30')
     assert.equal(chunks.length, 1)
     assert.ok(chunks[0].text.includes('滑蛋饭'))
@@ -606,7 +606,7 @@ test('readChatDay 只读指定那天，shiftDate 跨月正确', () => {
 })
 
 test('mentionKey 超长文本在标点处截断，不切半个词', () => {
-  const long = '还有 10-20 那条——他说那是他真正意义上的第一条鱼。人家不拿它当模板，但当故事读。'
+  const long = '还有 10-20 那条——他说那是他真正意义上的第一条鱼。助手不拿它当模板，但当故事读。'
   const k = mentionKey('x.md', long)
   assert.ok(k.endsWith('…'))
   assert.ok(k.includes('第一条鱼。'))
@@ -765,7 +765,7 @@ test('readChatChunks 不再把长消息截到 300（只影响 chat_search）', (
     const dir = join(cfg.workspace, '对话记录', recent.slice(0, 7))
     mkdirSync(dir, { recursive: true })
     const longMsg = '这是一段很长的原话'.repeat(60)
-    writeFileSync(join(dir, `${recent}.md`), `**10:00 [主人]**\n${longMsg}`)
+    writeFileSync(join(dir, `${recent}.md`), `**10:00 [用户]**\n${longMsg}`)
     const chunks = readChatChunks(cfg.workspace, 7)
     assert.equal(chunks.length, 1)
     assert.ok(chunks[0].text.includes(longMsg), '长消息应完整保留，不能再被 300 拦腰砍断')
@@ -836,8 +836,8 @@ test('parseFacts 解析〔说话:〕来源分级（2026-12-01 加）', () => {
   const cfg = makeCfg()
   try {
     writeFileSync(join(cfg.memoryDir, '14-事实行.md'), [
-      '- **2026-12-01** · 〔事实:F101〕〔记录:2026-12-01〕〔生效:2026-12-01〕〔状态:现行〕〔说话:用户〕主人说他喜欢茉莉花茶 〔来源:12-进行中.md:1〕',
-      '- **2026-12-01** · 〔事实:F102〕〔记录:2026-12-01〕〔生效:2026-12-01〕〔状态:现行〕〔说话:AI〕人家推断主人最近压力大 〔来源:12-进行中.md:2〕',
+      '- **2026-12-01** · 〔事实:F101〕〔记录:2026-12-01〕〔生效:2026-12-01〕〔状态:现行〕〔说话:用户〕用户说他喜欢茉莉花茶 〔来源:12-进行中.md:1〕',
+      '- **2026-12-01** · 〔事实:F102〕〔记录:2026-12-01〕〔生效:2026-12-01〕〔状态:现行〕〔说话:AI〕助手推断用户最近压力大 〔来源:12-进行中.md:2〕',
       '- **2026-12-01** · 〔事实:F103〕〔记录:2026-12-01〕〔状态:现行〕没有说话字段的老格式 〔来源:13-重要记忆.md:3〕',
     ].join('\n'))
     const facts = parseFacts(cfg.memoryDir, '2026-12-01')
