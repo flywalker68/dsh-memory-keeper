@@ -11,7 +11,7 @@ import {
   scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
   pruneBackups, parseRelations, parseFacts,
 } from './lib/state.js'
-import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect, annotateRelativeDates } from './lib/search.js'
+import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect, annotateRelativeDates, capByGroup } from './lib/search.js'
 
 const makeCfg = () => {
   const root = mkdtempSync(join(tmpdir(), 'mk-'))
@@ -990,4 +990,17 @@ test('annotateRelativeDates 相对日期旁注（带护栏）', () => {
   assert.equal(annotateRelativeDates('下周二[2026-12-08]复查', '2026-12-04'), '下周二[2026-12-08]复查')
   // 无锚点不换
   assert.equal(annotateRelativeDates('昨天刚修完', ''), '昨天刚修完')
+})
+
+test('capByGroup 同一天最多占 2 条，超额后移补位', () => {
+  const rs = [
+    { file: 'a.md', line: 1, text: '同一天的第一条', date: '2026-12-01' },
+    { file: 'a.md', line: 2, text: '同一天的第二条', date: '2026-12-01' },
+    { file: 'a.md', line: 3, text: '同一天的第三条', date: '2026-12-01' },
+    { file: 'a.md', line: 4, text: '另一天的事', date: '2026-12-02' },
+  ]
+  const out = capByGroup(rs, 3, { cap: 2 })
+  assert.equal(out.length, 3)
+  assert.equal(out.filter((r) => r.date === '2026-12-01').length, 2, '同一天最多 2 条')
+  assert.equal(out[2].date, '2026-12-02', '超额的同天块后移，别的天补上')
 })
