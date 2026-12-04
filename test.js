@@ -937,3 +937,32 @@ test('markTopicFreshness 同主题旧条目标历史', () => {
   assert.ok(!rs[1].history, '最新那条不标')
   assert.ok(!rs[2].history, '无关的不标')
 })
+
+test('searchMemory 数字词共现门控', () => {
+  const chunks = [
+    { file: 'a.md', line: 1, text: '他说 88 号是旧地址', date: '2026-10-01' },
+    { file: 'b.md', line: 2, text: '旧地址是人民路 88 号', date: '2026-10-02' },
+    { file: 'c.md', line: 3, text: '今天天气不错', date: '2026-10-03' },
+  ]
+  const df = {}
+  for (const c of chunks) for (const g of grams(c.text).keys()) df[g] = (df[g] || 0) + 1
+  const index = { chunks, df }
+  // 只问数字：不应单独命中（88 不是长数字）
+  const onlyNum = searchMemory(index, '88', 10, {})
+  assert.equal(onlyNum.length, 0, '数字单独出现不命中')
+  // 语义词 + 数字：应命中
+  const mixed = searchMemory(index, '地址 88', 10, {})
+  assert.ok(mixed.length >= 1, '语义词+数字应命中')
+})
+
+test('rrfMerge IDF 覆盖加权（乘性，不吞 RRF）', () => {
+  const word = [
+    { file: 'b.md', line: 2, text: '今天天气不错', date: '2026-10-02' },
+    { file: 'a.md', line: 1, text: '旧地址是人民路 88 号', date: '2026-10-01' },
+  ]
+  const df = { '人民': 1, '民路': 1, '旧地': 1, '地址': 2 }
+  const off = rrfMerge(word, [], 10, 60, { alpha: 0 })
+  assert.equal(off[0].line, 2, '不加权时 rank0 第一')
+  const on = rrfMerge(word, [], 10, 60, { alpha: 0.3, query: '人民路 地址', df, N: 10 })
+  assert.equal(on[0].line, 1, '覆盖率高的一条被乘性加权顶上来')
+})
