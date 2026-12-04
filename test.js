@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import {
   localDate, dayShift, scanDiaries, dirSizeKb, parseSchedule,
   scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
-  pruneBackups, parseRelations, parseFacts,
+  pruneBackups, parseRelations, parseFacts, scanDueToday,
 } from './lib/state.js'
 import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect, annotateRelativeDates, capByGroup } from './lib/search.js'
 
@@ -1003,4 +1003,14 @@ test('capByGroup 同一天最多占 2 条，超额后移补位', () => {
   assert.equal(out.length, 3)
   assert.equal(out.filter((r) => r.date === '2026-12-01').length, 2, '同一天最多 2 条')
   assert.equal(out[2].date, '2026-12-02', '超额的同天块后移，别的天补上')
+})
+
+test('scanDueToday 只收今天的到期（两种标签都认）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'due-'))
+  writeFileSync(join(dir, '用户画像.md'), '- **2026-12-04** · 比赛结果公布 〔槽:到期:2026-12-04〕\n- 旧事 〔到期:2026-11-01〕\n', 'utf8')
+  const out = scanDueToday(dir, '2026-12-04')
+  assert.equal(out.length, 1)
+  assert.ok(out[0].text.includes('比赛结果公布'))
+  const none = scanDueToday(dir, '2026-12-05')
+  assert.equal(none.length, 0)
 })
