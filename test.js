@@ -11,7 +11,7 @@ import {
   scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
   pruneBackups, parseRelations, parseFacts,
 } from './lib/state.js'
-import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness } from './lib/search.js'
+import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect } from './lib/search.js'
 
 const makeCfg = () => {
   const root = mkdtempSync(join(tmpdir(), 'mk-'))
@@ -965,4 +965,15 @@ test('rrfMerge IDF 覆盖加权（乘性，不吞 RRF）', () => {
   assert.equal(off[0].line, 2, '不加权时 rank0 第一')
   const on = rrfMerge(word, [], 10, 60, { alpha: 0.3, query: '人民路 地址', df, N: 10 })
   assert.equal(on[0].line, 1, '覆盖率高的一条被乘性加权顶上来')
+})
+
+test('mmrSelect 去冗余：相似碎片不让位', () => {
+  const rs = [
+    { file: 'a.md', line: 1, text: '咖啡店改成了人民路分店', score: 10 },
+    { file: 'a.md', line: 2, text: '咖啡店改成了人民路分店 另一条', score: 9 },
+    { file: 'b.md', line: 3, text: '下午开会讨论预算', score: 7 },
+  ]
+  const out = mmrSelect(rs, 2, { lambda: 0.75 })
+  assert.equal(out[0].line, 1, '最高分先选')
+  assert.equal(out[1].line, 3, '第二条选不同话题的，而不是相似碎片')
 })
