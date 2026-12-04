@@ -11,7 +11,7 @@ import {
   scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
   pruneBackups, parseRelations, parseFacts,
 } from './lib/state.js'
-import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect } from './lib/search.js'
+import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect, annotateRelativeDates } from './lib/search.js'
 
 const makeCfg = () => {
   const root = mkdtempSync(join(tmpdir(), 'mk-'))
@@ -976,4 +976,18 @@ test('mmrSelect 去冗余：相似碎片不让位', () => {
   const out = mmrSelect(rs, 2, { lambda: 0.75 })
   assert.equal(out[0].line, 1, '最高分先选')
   assert.equal(out[1].line, 3, '第二条选不同话题的，而不是相似碎片')
+})
+
+test('annotateRelativeDates 相对日期旁注（带护栏）', () => {
+  // 基本 + 跨年
+  assert.equal(annotateRelativeDates('昨天刚修完', '2026-12-04'), '昨天[2026-12-03]刚修完')
+  assert.equal(annotateRelativeDates('明天交', '2026-12-31'), '明天[2027-01-01]交')
+  // 周词：2026-12-04 是周五
+  assert.equal(annotateRelativeDates('下周二复查', '2026-12-04'), '下周二[2026-12-08]复查')
+  // 裸周X 不碰
+  assert.equal(annotateRelativeDates('周三开会', '2026-12-04'), '周三开会')
+  // 防套娃
+  assert.equal(annotateRelativeDates('下周二[2026-12-08]复查', '2026-12-04'), '下周二[2026-12-08]复查')
+  // 无锚点不换
+  assert.equal(annotateRelativeDates('昨天刚修完', ''), '昨天刚修完')
 })
