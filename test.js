@@ -930,7 +930,7 @@ test('dateFetch 按日期直达，记忆优先于日记', () => {
 test('markTopicFreshness 同主题旧条目标历史', () => {
   const rs = [
     { file: 'a.md', line: 1, text: '咖啡店改成了人民路分店', date: '2026-11-01' },
-    { file: 'a.md', line: 2, text: '咖啡店现在在新街口', date: '2026-12-01' },
+    { file: 'a.md', line: 2, text: '咖啡店现在改到新街口', date: '2026-12-01' },
     { file: 'b.md', line: 3, text: '完全无关的天气记录', date: '2026-12-02' },
   ]
   markTopicFreshness(rs)
