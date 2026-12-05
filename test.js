@@ -11,7 +11,7 @@ import {
   scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
   pruneBackups, parseRelations, parseFacts, scanDueToday,
 } from './lib/state.js'
-import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect, annotateRelativeDates, capByGroup, clipAroundHit, expandNearby } from './lib/search.js'
+import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect, annotateRelativeDates, capByGroup, clipAroundHit, expandNearby, entityStateChain, weekdayOf } from './lib/search.js'
 import { exportChatDay, copyDirTree } from './lib/export-chat.js'
 
 const makeCfg = () => {
@@ -981,10 +981,14 @@ test('mmrSelect 去冗余：相似碎片不让位', () => {
 
 test('annotateRelativeDates 相对日期旁注（带护栏）', () => {
   // 基本 + 跨年
-  assert.equal(annotateRelativeDates('昨天刚修完', '2026-12-04'), '昨天[2026-12-03]刚修完')
-  assert.equal(annotateRelativeDates('明天交', '2026-12-31'), '明天[2027-01-01]交')
+  assert.equal(annotateRelativeDates('昨天刚修完', '2026-12-04'), '昨天[2026-12-03 周四]刚修完')
+  assert.equal(annotateRelativeDates('明天交', '2026-12-31'), '明天[2027-01-01 周五]交')
   // 周词：2026-12-04 是周五
-  assert.equal(annotateRelativeDates('下周二复查', '2026-12-04'), '下周二[2026-12-08]复查')
+  assert.equal(annotateRelativeDates('下周二复查', '2026-12-04'), '下周二[2026-12-08 周二]复查')
+  // weekdayOf（UTC，纯日期）
+  assert.equal(weekdayOf('2026-12-05'), '周六')
+  assert.equal(weekdayOf('2026-12-08'), '周二')
+  assert.equal(weekdayOf('乱写'), '')
   // 裸周X 不碰
   assert.equal(annotateRelativeDates('周三开会', '2026-12-04'), '周三开会')
   // 防套娃
@@ -1096,6 +1100,18 @@ test('readChatDay 支持显式对话记录根目录', () => {
   assert.ok(hit.length >= 1, '按显式根目录读到')
   const miss = readChatDay(ws, '2026-12-04')
   assert.equal(miss.length, 0, '默认根目录（workspace/对话记录）没有')
+})
+
+test('entityStateChain 只补「其后含变更词的最晚一条」（治改口题）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sc-'))
+  writeFileSync(join(dir, 'a.md'), '- **2026-12-01** · 周六要搬家，搬家公司约了上午\n- **2026-12-03** · 搬家推迟到下周日了，搬家公司在改期\n- **2026-12-04** · 今天天气不错出去走走\n', 'utf8')
+  const index = buildIndex([dir])
+  const hit = searchMemory(index, '搬家', 5, {})
+  assert.ok(hit.length >= 1, '一跳能搜到')
+  const add = entityStateChain(index, '搬家改到哪天', hit, { maxAdd: 2 })
+  assert.ok(add.length >= 1, '补到改口行')
+  assert.ok(add[0].text.includes('推迟'), '补的是含变更词的那条')
+  assert.ok(!add[0].text.includes('周六要搬家'), '不补旧记录（已命中）')
 })
 
 test('exportChatDay 导出指定日对话（幂等）', () => {
