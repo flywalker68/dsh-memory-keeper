@@ -3,7 +3,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -12,6 +12,7 @@ import {
   pruneBackups, parseRelations, parseFacts, scanDueToday,
 } from './lib/state.js'
 import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect, annotateRelativeDates, capByGroup, clipAroundHit, expandNearby } from './lib/search.js'
+import { exportChatDay, copyDirTree } from './lib/export-chat.js'
 
 const makeCfg = () => {
   const root = mkdtempSync(join(tmpdir(), 'mk-'))
@@ -1044,4 +1045,75 @@ test('expandNearby 命中块同文件 ±2 行追加（不重复命中本身）',
   const near = expandNearby(index, hit, { span: 2, maxAdd: 10 })
   assert.ok(near.length >= 2, '前后行被展开')
   assert.ok(near.every((r) => !hit.some((h) => h.file === r.file && h.line === r.line)), '不重复命中本身')
+})
+
+test('copyDirTree 把对话记录整个搬到新位置（移动语义：源清空、同名保留新版本）', () => {
+  const src = mkdtempSync(join(tmpdir(), 'cdt-src-'))
+  const dst = mkdtempSync(join(tmpdir(), 'cdt-dst-'))
+  mkdirSync(join(src, '2026-12'), { recursive: true })
+  writeFileSync(join(src, '2026-12', '2026-12-01.md'), 'old-a', 'utf8')
+  writeFileSync(join(src, '2026-12', '2026-12-02.md'), 'old-b', 'utf8')
+  mkdirSync(join(dst, '2026-12'), { recursive: true })
+  writeFileSync(join(dst, '2026-12', '2026-12-02.md'), 'new-b', 'utf8')
+  const r = copyDirTree(src, dst)
+  assert.equal(r.copied, 1, '只复制新位置没有的文件')
+  assert.equal(r.removed, 2, '源文件都清掉（含同名旧副本）')
+  assert.equal(readFileSync(join(dst, '2026-12', '2026-12-01.md'), 'utf8'), 'old-a')
+  assert.equal(readFileSync(join(dst, '2026-12', '2026-12-02.md'), 'utf8'), 'new-b', '同名保留新版本')
+  assert.ok(!existsSync(join(src, '2026-12')), '源目录已清空/删除（不留副本）')
+})
+
+test('copyDirTree 安全护栏：同目录不删、父子拒绝套娃、同名按 mtime 留新', () => {
+  const a = mkdtempSync(join(tmpdir(), 'cdt-a-'))
+  mkdirSync(join(a, '2026-12'), { recursive: true })
+  writeFileSync(join(a, '2026-12', '2026-12-01.md'), 'x', 'utf8')
+  // 同目录（含大小写/斜杠差异）：什么都不做，不删
+  const r1 = copyDirTree(a, a.toUpperCase())
+  assert.equal(r1.skipped, 'same', '同目录跳过')
+  assert.ok(existsSync(join(a, '2026-12', '2026-12-01.md')), '同目录文件没被删')
+  // 父子互含：拒绝
+  const r2 = copyDirTree(a, join(a, '对话记录'))
+  assert.equal(r2.skipped, 'nested', '父子互含跳过')
+  // 同名按 mtime：目标更新 → 删旧副本；源更新 → 覆盖
+  const b = mkdtempSync(join(tmpdir(), 'cdt-b-'))
+  mkdirSync(join(b, '2026-12'), { recursive: true })
+  writeFileSync(join(b, '2026-12', '2026-12-01.md'), 'new', 'utf8')
+  const now = Date.now()
+  utimesSync(join(b, '2026-12', '2026-12-01.md'), new Date(now), new Date(now))
+  utimesSync(join(a, '2026-12', '2026-12-01.md'), new Date(now - 60000), new Date(now - 60000))
+  const r3 = copyDirTree(a, b)
+  assert.equal(r3.copied, 0)
+  assert.equal(r3.removed, 1, '目标更新 → 删旧副本')
+  assert.equal(readFileSync(join(b, '2026-12', '2026-12-01.md'), 'utf8'), 'new', '目标版本保留')
+})
+
+test('readChatDay 支持显式对话记录根目录', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cd-root-'))
+  const ws = mkdtempSync(join(tmpdir(), 'cd-ws-'))
+  mkdirSync(join(root, '2026-12'), { recursive: true })
+  writeFileSync(join(root, '2026-12', '2026-12-04.md'), '**10:00 [用户]**\n\n你好啊\n', 'utf8')
+  const hit = readChatDay(ws, '2026-12-04', root)
+  assert.ok(hit.length >= 1, '按显式根目录读到')
+  const miss = readChatDay(ws, '2026-12-04')
+  assert.equal(miss.length, 0, '默认根目录（workspace/对话记录）没有')
+})
+
+test('exportChatDay 导出指定日对话（幂等）', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sess-'))
+  const ws = mkdtempSync(join(tmpdir(), 'ws-'))
+  const sdir = join(root, 'p1', 'session-abc')
+  mkdirSync(sdir, { recursive: true })
+  const t0 = new Date('2026-12-04T10:00:00+08:00').getTime()
+  const lines = [
+    { type: 'session', cwd: ws, time: t0 },
+    { type: 'user/message', time: t0, data: { content: [{ type: 'text', text: '你好' }], source: { kind: 'user' } } },
+    { type: 'assistant/message', time: t0 + 5000, data: { content: [{ type: 'text', text: '在呢' }] } },
+  ]
+  writeFileSync(join(sdir, 'session.v4.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n'), 'utf8')
+  const r = exportChatDay({ ws, day: '2026-12-04', sessionsRoot: root })
+  assert.ok(r.ok && r.path, '导出成功')
+  const txt = readFileSync(r.path, 'utf8')
+  assert.ok(txt.includes('你好') && txt.includes('在呢'), '包含双方消息')
+  const again = exportChatDay({ ws, day: '2026-12-04', sessionsRoot: root })
+  assert.equal(again.skipped, true, '幂等：已存在跳过')
 })

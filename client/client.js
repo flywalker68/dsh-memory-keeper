@@ -91,6 +91,7 @@ window.__ModuleLoader__.load({
       const [at, setAt] = useState(0)
       const [tun, setTun] = useState(null)
       const [tunMsg, setTunMsg] = useState('')
+      const [dirInput, setDirInput] = useState('')
       const [imp, setImp] = useState(null)
       const [tab, setTab] = useState('overview')
       const [qwen, setQwen] = useState(null)
@@ -109,7 +110,7 @@ window.__ModuleLoader__.load({
       const loadTun = () => {
         fetch(API + '/tunables', { cache: 'no-store' })
           .then(r => r.json())
-          .then(j => { if (j && j.ok) setTun(j) })
+          .then(j => { if (j && j.ok) { setTun(j); setDirInput(j.chatExportDir || '') } })
           .catch(() => { /* 面板 API 没起来就静默，不影响主功能 */ })
       }
       const loadImportant = () => {
@@ -126,8 +127,10 @@ window.__ModuleLoader__.load({
         })
           .then(r => r.json())
           .then(j => {
-            if (j && j.ok) { setTun(t => ({ ...(t || {}), ...j })); setTunMsg('已保存，下次检索生效') }
-            else setTunMsg('保存失败：' + ((j && j.error) || '未知错误'))
+            if (j && j.ok) {
+              setTun(t => ({ ...(t || {}), ...j }))
+              setTunMsg(j.movedChatFiles ? `已移动 ${j.movedChatFiles} 个对话文件到新位置` : '已保存，下次检索生效')
+            } else setTunMsg('保存失败：' + ((j && j.error) || '未知错误'))
           })
           .catch(e => setTunMsg('保存失败：' + e.message))
       }
@@ -292,6 +295,45 @@ window.__ModuleLoader__.load({
             }),
             h('div', { className: 'mk-muted', style: { marginTop: 10, fontSize: 12 } },
               '默认 1 行 / 400 字：一次检索约多 1.3K tokens（≈¥0.003）。嫌贵把上下文调 0，正文补全仍保留。'),
+            tunMsg ? h('div', { className: 'mk-muted', style: { marginTop: 6, fontSize: 12 } }, tunMsg) : null,
+          ),
+          h('div', { className: 'mk-card' },
+            h('h3', null, '对话记录保存位置'),
+            h('div', { className: 'mk-muted', style: { marginBottom: 10, fontSize: 12 } },
+              '每天自动导出对话到这里的 YYYY-MM/ 下。默认在记忆库目录下的「对话记录/」（记忆库默认在 C 盘用户目录，和工作区解耦；建议不要改回工作区）。更改位置时选一个文件夹，对话记录会收进它下面的「对话记录/」里（不会散落在桌面），旧数据整个移动过去、不留副本。'),
+            h('div', { style: { display: 'flex', gap: 8 } },
+              h('input', {
+                style: { flex: 1, minWidth: 0, background: 'var(--dsw-alias-bg-layer-2, #f5f5f5)', color: 'var(--dsw-alias-label-tertiary, #999)', cursor: 'default' },
+                readOnly: true,
+                value: (tun && tun.chatDir) || dirInput || '',
+                title: '点「更改」选择新位置',
+              }),
+              h('button', {
+                className: 'mk-btn',
+                onClick: async () => {
+                  try {
+                    const r = await fetch(API + '/pick-dir', { method: 'POST' })
+                    const j = await r.json()
+                    if (j && j.ok && j.path) {
+                      setDirInput(j.path)
+                      saveTun({ chatExportDir: j.path }) // 选好即迁移 + 保存
+                    } else if (j && j.ok) setTunMsg('没选目录（已取消）')
+                    else setTunMsg('选择失败：' + ((j && j.error) || '未知'))
+                  } catch (e) { setTunMsg('选择失败：' + e.message) }
+                },
+              }, '更改'),
+              h('button', {
+                className: 'mk-btn',
+                onClick: async () => {
+                  try {
+                    const r = await fetch(API + '/open-dir', { method: 'POST' })
+                    const j = await r.json()
+                    if (j && j.ok) setTunMsg('已打开：' + j.path)
+                    else setTunMsg('打开失败：' + ((j && j.error) || '未知'))
+                  } catch (e) { setTunMsg('打开失败：' + e.message) }
+                },
+              }, '打开目录'),
+            ),
             tunMsg ? h('div', { className: 'mk-muted', style: { marginTop: 6, fontSize: 12 } }, tunMsg) : null,
           ),
           h('div', { className: 'mk-card' },
