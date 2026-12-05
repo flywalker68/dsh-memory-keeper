@@ -934,9 +934,9 @@ test('markTopicFreshness 同主题旧条目标历史', () => {
     { file: 'b.md', line: 3, text: '完全无关的天气记录', date: '2026-12-02' },
   ]
   markTopicFreshness(rs)
-  assert.equal(rs[0].history, true, '旧的同主题条目标历史')
-  assert.ok(!rs[1].history, '最新那条不标')
-  assert.ok(!rs[2].history, '无关的不标')
+  assert.ok(rs[0]._superseded, '旧的同主题条目标「旧记录」')
+  assert.ok(rs[1]._latest, '最新那条标「最新状态」')
+  assert.ok(!rs[2]._superseded && !rs[2]._latest, '无关的不标')
 })
 
 test('searchMemory 数字词共现门控', () => {
@@ -1132,4 +1132,24 @@ test('exportChatDay 导出指定日对话（幂等）', () => {
   assert.ok(txt.includes('你好') && txt.includes('在呢'), '包含双方消息')
   const again = exportChatDay({ ws, day: '2026-12-04', sessionsRoot: root })
   assert.equal(again.skipped, true, '幂等：已存在跳过')
+})
+
+test('markTopicFreshness 3.1：无变更词不误标，有变更词成对标示', () => {
+  // 同主题、无变更词：不标过时（正常回忆/补充细节不误伤）
+  const noChange = [
+    { text: '咖啡店在人民路', date: '2026-12-01', score: 1 },
+    { text: '咖啡店在新街口', date: '2026-12-03', score: 1 },
+  ]
+  const out1 = markTopicFreshness(noChange)
+  assert.ok(!out1.some((r) => r._superseded || r._latest), '无变更词不标')
+  // 同主题、较新块含变更词：旧记录·后续有更新 / 最新状态
+  const changed = [
+    { text: '搬家公司约了周六，周六上午搬家', date: '2026-12-01', score: 1 },
+    { text: '搬家公司说推迟到下周日，改期了', date: '2026-12-03', score: 1 },
+  ]
+  const out2 = markTopicFreshness(changed)
+  const old = out2.find((r) => r.date === '2026-12-01')
+  const nw = out2.find((r) => r.date === '2026-12-03')
+  assert.ok(old._superseded, '旧条目标旧记录')
+  assert.ok(nw._latest, '最新条目标最新状态')
 })
