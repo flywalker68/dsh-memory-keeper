@@ -11,7 +11,7 @@ import {
   scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
   pruneBackups, parseRelations, parseFacts, scanDueToday,
 } from './lib/state.js'
-import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect, annotateRelativeDates, capByGroup, clipAroundHit } from './lib/search.js'
+import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect, annotateRelativeDates, capByGroup, clipAroundHit, expandNearby } from './lib/search.js'
 
 const makeCfg = () => {
   const root = mkdtempSync(join(tmpdir(), 'mk-'))
@@ -1023,4 +1023,25 @@ test('clipAroundHit 命中词居中截窗（长文本不砍掉答案）', () => 
   assert.ok(out.startsWith('…'), '前面有截断标记')
   const short = clipAroundHit('短文本', ['搬家'], 60)
   assert.equal(short, '短文本', '短文本原样返回')
+})
+
+test('carry 标题继承：标题下的无主语行能被标题词搜到', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'carry-'))
+  writeFileSync(join(dir, '日记.md'), '# 日记\n\n## 换显卡\n\n折腾了一晚上终于点亮了，风扇还嗡嗡响\n\n今天天气不错出去走走\n', 'utf8')
+  const index = buildIndex([dir])
+  const hits = searchMemory(index, '显卡', 10, {})
+  assert.ok(hits.length >= 1, '搜得到标题下的孤行')
+  assert.ok(hits[0].text.includes('点亮'), '命中的是孤行正文')
+  assert.ok(!hits[0].text.includes('换显卡'), '展示原文不含 carry')
+})
+
+test('expandNearby 命中块同文件 ±2 行追加（不重复命中本身）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'near-'))
+  writeFileSync(join(dir, 'a.md'), '- **2026-12-01** · 第一行内容很长很长\n- **2026-12-01** · 第二行内容很长很长\n- **2026-12-01** · 第三行目标内容很长\n- **2026-12-01** · 第四行内容很长很长\n- **2026-12-01** · 第五行内容很长很长\n', 'utf8')
+  const index = buildIndex([dir])
+  const hit = searchMemory(index, '目标', 5, {})
+  assert.ok(hit.length >= 1)
+  const near = expandNearby(index, hit, { span: 2, maxAdd: 10 })
+  assert.ok(near.length >= 2, '前后行被展开')
+  assert.ok(near.every((r) => !hit.some((h) => h.file === r.file && h.line === r.line)), '不重复命中本身')
 })
