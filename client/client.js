@@ -237,7 +237,9 @@ window.__ModuleLoader__.load({
           h('div', { className: 'mk-hero' },
             h('div', { style: { fontSize: 26 } }, '🐟'),
             h('div', null,
-              h('div', { style: { fontWeight: 650, fontSize: 16 } }, '记忆'),
+              h('div', { style: { fontWeight: 650, fontSize: 16 } }, '记忆', data.version
+              ? h('span', { style: { marginLeft: 8, fontSize: 11, fontWeight: 400, color: 'var(--dsw-alias-label-secondary, #888)' } }, `v${data.version}`)
+              : null),
               h('div', { className: 'mk-muted' }, '长期记忆守门员：状态、检索、遗忘候选、回忆强化'),
             ),
             h('div', { style: { marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' } },

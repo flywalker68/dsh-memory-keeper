@@ -1,6 +1,6 @@
 # dsh-memory-keeper
 
-给 DeepSeek Harness 用的**长期记忆插件**：把人设、日记、日常规则、进行中的事存成纯文本 md，检索靠「字面 + 语义」双路，右键能翻原话，还会在上下文压缩之后把最近的对话补回来。
+给 DeepSeek Harness 用的**长期记忆插件**：把人设、日记、日常规则、进行中的事存成纯文本 md，检索靠「字面 + 语义」双路，`chat_search` 能翻对话原话，还会在上下文压缩之后把最近的对话补回来。
 
 **检索双引擎（主路本地 bge-small + 可选 Qwen 增强）**：
 
@@ -29,7 +29,7 @@
     config:
       workspace: 'D:\你的\工作区'
   ```
-- **检索引擎**：不配 key = 本地 bge-small（零依赖、离线可用）；配了百炼 key = 自动走 Qwen embedding + rerank，失败回退本地。首次检索会下 24 MB 模型，或把 `embeddingEnabled` 设 `false` 跳过
+- **检索引擎**：默认本地 bge-small（零依赖、离线可用）；配了百炼 key **且显式 `qwenEnabled: true`**（面板开关也算）才走 Qwen embedding + rerank，失败回退本地。首次检索会下 24 MB 模型，或把 `embeddingEnabled` 设 `false` 跳过
 
 ## 如果要拿它跑评测基准
 
@@ -113,7 +113,9 @@
 | **SQLite 索引**（0.5.0） | 索引存在 `memory-index.db`（默认启用，失败自动回退 JSON）。**md 仍是唯一事实源**——db 只是可重建索引，删了自动从 md 重建，不影响记忆库。库大时比 JSON 更快 |
 | **来源分级**（0.5.0） | 事实行支持 `〔说话:用户\|AI\|共同〕`；`memory_search` 命中时在结果前显示 `〔说话:…〕`。**AI 来源的条目不能当成用户特点**，引用时要说明「这是助手自己想的」 |
 
-### 近期更新（2026-12-03）
+### 近期更新（2026-12-04）
+
+- **v0.8.5 检索增强**：RRF 乘性 IDF 覆盖加权（`idfCoverageAlpha` 默认 0.3，防稀有词覆盖不足的块顶掉精确命中）；**相对日期旁注**（渲染时把「昨天/下周二」旁注成绝对日期，如 `昨天[2026-12-03]`，不改原文）；**实体抽取**（高 IDF 重复词——人名/宠物名/物品名自动浮出，问答「最近/近况」时才补）；**「今天到期」每日一次注入**（扫 `〔到期:〕` / `〔槽:到期:〕` 两种标签，`_due_reminded.json` 去重不刷屏）；另修 P0/P1 一批（memory_check 崩溃、_rrf 撞 schema、SQLite 缓存丢实体/日期索引、旧序号兼容等）。
 
 - **v0.8.0 解耦**：记忆库**不再依赖固定文件名**——事实 / 槽位 / 关系片段（带〔重要度〕）**扫全库**；日程 / 画像 / 自我 / 自己想的**文件名可配置**（`scheduleFile` / `portraitFile` / `selfFile` / `notesFile`）；**新用户自动建骨架**（画像/自我/日程/槽位，只在文件不存在时建、不覆盖）；**文件名去掉序号**（`索引.md` / `用户画像.md` …），**旧名自动兜底**（`01-主人画像.md` 等仍然能读）。
 - **v0.7.x SLOTS 槽位**：记忆库加 `槽位.md`（硬偏好/进行中/到期日程），状态卡每次注入、≤400 字；**到期条目自动退场**（`〔槽:到期:YYYY-MM-DD〕` 过了当天自动隐掉）。治「该提时提」的漏召回。
@@ -161,8 +163,9 @@
 - id: memory-keeper
   config:
     workspace: 'D:\你的\工作区'
+    qwenEnabled: true         # 总开关（v0.6.3 起默认关；开了才会用 Qwen）
     qwenApiKey: 'sk-...'      # 百炼 key；也可用环境变量 DASHSCOPE_API_KEY
-    qwenEmbedding: true       # 检索向量用 Qwen（2560 维）
+    qwenEmbedding: true       # 检索向量用 Qwen（默认 1024 维，见 qwenDimensions）
     qwenRerank: true          # RRF 之后用 Qwen 重排
     qwenTimeoutMs: 5000       # 单次超时；超时即回退
 ```
@@ -252,7 +255,7 @@ INFO 已注册工具 memory_search
 2. **短行会被跳过**——少于 6 个字的行不进索引
 3. 标题行（`#`）、引用行（`>`）、分隔线不进索引
 4. 改完文件不用手动重建索引，下次搜索会自动检测
-5. 想确认收进去没有：看 `<workspace>/.tools/memory-index.json` 里 `chunks` 的长度
+5. 想确认收进去没有：默认看 `<workspace>/.tools/memory-index.db`（SQLite，查 `SELECT COUNT(*) FROM chunks`）；回退模式才看 `memory-index.json` 的 `chunks` 长度
 
 ### 模型下载卡住 / 失败
 
@@ -305,7 +308,7 @@ node -e "import('@xenova/transformers').then(async m => { const p = await m.pipe
 
 ```
 检索「…」：3 条（向量+词面）   ← 向量在工作
-检索「…」：3 条                ← 只有词面，向量挂了
+检索「…」：3 条（仅词面：向量检索失败——多半是 sharp 没装好，见 README「sharp」那节）   ← 向量挂了
 ```
 
 **没有「（向量+词面）」就等于向量没生效**，回去看这一节。
@@ -324,11 +327,12 @@ pnpm install --prefer-offline
 
 ### 想彻底清掉重来
 
-删这两个文件即可，下次搜索自动重建：
+删这几个文件即可，下次搜索自动重建（md 记忆库不受影响）：
 
 ```
-<workspace>/.tools/memory-index.json
-<workspace>/.tools/memory-vectors.json
+<workspace>/.tools/memory-index.db     # 默认 SQLite 索引
+<workspace>/.tools/memory-index.json   # 回退模式才有
+<workspace>/.tools/memory-vectors.json # 向量缓存
 ```
 
 ## 准备记忆库
@@ -418,6 +422,19 @@ node scripts/import-history.mjs ./histories ./memory
 | `dateBoost` | `0.1` | 日期加分幅度（0.1 = 排序分 ×1.1） |
 | `resultChars` | `400` | 返回时每条给模型看的字数上限（命中会补整行）。**只控显示预算，不影响检索与打分** |
 | `contextLines` | `1` | 命中后附几行上下文（前/后各 N 行，过时间窗口）。`0` = 不附，**最省 token** |
+| `recentMonths` | `6` | 日记遗忘线：只检索最近 N 个月（更老的不删、不进检索，想翻带日期问）。`0` = 不遗忘 |
+| `recencyHalfLife` | `0` | RRF 时间衰减半衰期（天）。`0` = 关；开 `30` 让旧块降权、底线 0.3 |
+| `idfCoverageAlpha` | `0.3` | RRF 融合的 IDF 覆盖加权（乘性 `rrf×(1+α·cov)`，防稀有词覆盖不足的块顶掉精确命中）。`0` = 关 |
+| `twoHopEnabled` | `true` | 按需二跳：指代/未定状态/低置信时，用一跳 Top-2 的稀有词补 1~2 条（独立小配额） |
+| `entityEnabled` | `true` | 实体召回：**问「最近/近况/现在」**时才补实体最新块（2.2 实测常规查询收益 0，已收窄触发） |
+| `dateIndexEnabled` | `true` | 日期直达：query 带日期时直接取那天的块（独立小配额） |
+| `lifecycleEnabled` | `true` | 同主题旧条目标「历史·可能过时」（只标注不删） |
+| `mmrEnabled` | `false` | MMR 去冗余（实验性；dev 100 题实测微负，默认关） |
+| `capPerDay` | `0` | 同天限额挤占治理（实验性；实测负收益，默认关） |
+| `qwenEnabled` | `false` | Qwen 总开关（v0.6.3 起默认关；开了且配了 key 才走 Qwen） |
+| `qwenEmbedding` / `qwenRerank` / `qwenDimensions` | `true` / `true` / `1024` | Qwen 子开关与向量维度（仅 `qwenEnabled` 打开时生效） |
+| `slotFile` / `scheduleFile` / `portraitFile` / `selfFile` / `notesFile` | 见文件名 | 记忆库各文件可自定义；旧序号名（`01-主人画像.md` 等）自动兜底 |
+| `personaNames` | `[]` | 日记合写多节的节名（填了才检查每节是否补全；不填不判断） |
 
 > `resultChars` / `contextLines` 是给 token 花费留的旋钮：默认值下每次检索比旧版多约 1.3K tokens（约 ¥0.003）；嫌贵就 `contextLines: 0`，正文补全仍保留。
 
@@ -447,10 +464,10 @@ node scripts/import-history.mjs ./histories ./memory
 | 项 | 情况 |
 |---|---|
 | **`pnpm install` 是否必须** | profile 目录里有 `pnpm-lock.yaml`，据此推断要用 pnpm；不确定 `npm install` 行不行 |
-| **`link:` 的路径格式** | 作者本机是 `link:D:/deepseek harness/工作区/.dev/memory-keeper`（正斜杠、带空格）；Windows 反斜杠没试过 |
+| **`link:` 的路径格式** | 作者本机是 `link:C:/Users/flywalker/.dsh/plugins/dsh-memory-keeper`（正斜杠）；Windows 反斜杠没试过 |
 | ~~`workspace` 留空时的行为~~ **已确认（坏消息）** | 实测 `process.cwd()` 在 DSH 里是 **profile 目录**，不是工作区 → 日记 0 篇、搜不到东西且不报错。**必须显式填绝对路径**；代码现在会打 WARN |
 | **日志路径** | 作者本机是 `~/.dsh/memory-keeper.log`；不同系统或配置可能不同 |
-| **关掉 `embeddingEnabled` 的效果** | 逻辑上退化成纯字面检索，**没实测过检索质量** |
+| ~~关掉 `embeddingEnabled` 的效果~~ **已实测（2026-12-04）** | dev 100 题候选 any：纯词面 **55.1%** vs BM25+bge 融合 **59.6%**——**bge 值 +4.5pp**；关掉只是退化成纯字面，能跑但明显偏低 |
 | **面板（client）在 Web UI 里的样子** | 代码在 `client/client.js`，但没在其他人的 DSH 版本上试过 |
 
 如果你踩到上面任何一条，开个 issue 说一声——这几处正是需要真实环境验证的地方，比作者自己在本机猜有用。

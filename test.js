@@ -11,7 +11,7 @@ import {
   scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
   pruneBackups, parseRelations, parseFacts, scanDueToday,
 } from './lib/state.js'
-import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect, annotateRelativeDates, capByGroup } from './lib/search.js'
+import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect, annotateRelativeDates, capByGroup, clipAroundHit } from './lib/search.js'
 
 const makeCfg = () => {
   const root = mkdtempSync(join(tmpdir(), 'mk-'))
@@ -1013,4 +1013,14 @@ test('scanDueToday 只收今天的到期（两种标签都认）', () => {
   assert.ok(out[0].text.includes('比赛结果公布'))
   const none = scanDueToday(dir, '2026-12-05')
   assert.equal(none.length, 0)
+})
+
+test('clipAroundHit 命中词居中截窗（长文本不砍掉答案）', () => {
+  const text = '开头'.repeat(100) + '搬家那天拆了 XRH66' + '尾巴'.repeat(100)
+  const out = clipAroundHit(text, ['搬家'], 60)
+  assert.ok(out.includes('搬家'), '命中词保留在窗内')
+  assert.ok(out.length <= 62, '不超预算（含省略号）')
+  assert.ok(out.startsWith('…'), '前面有截断标记')
+  const short = clipAroundHit('短文本', ['搬家'], 60)
+  assert.equal(short, '短文本', '短文本原样返回')
 })
