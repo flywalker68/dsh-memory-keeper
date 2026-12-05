@@ -91,6 +91,7 @@ window.__ModuleLoader__.load({
       const [at, setAt] = useState(0)
       const [tun, setTun] = useState(null)
       const [tunMsg, setTunMsg] = useState('')
+      const [dirMsg, setDirMsg] = useState('')
       const [dirInput, setDirInput] = useState('')
       const [imp, setImp] = useState(null)
       const [tab, setTab] = useState('overview')
@@ -119,7 +120,7 @@ window.__ModuleLoader__.load({
           .then(j => { if (j && j.ok) setImp(j) })
           .catch(() => { /* 同上，静默 */ })
       }
-      const saveTun = (patch) => {
+      const saveTun = (patch, onDone) => {
         fetch(API + '/tunables', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -129,10 +130,20 @@ window.__ModuleLoader__.load({
           .then(j => {
             if (j && j.ok) {
               setTun(t => ({ ...(t || {}), ...j }))
-              setTunMsg(j.movedChatFiles ? `已移动 ${j.movedChatFiles} 个对话文件到新位置` : '已保存，下次检索生效')
-            } else setTunMsg('保存失败：' + ((j && j.error) || '未知错误'))
+              const msg = j.movedChatFiles ? `已移动 ${j.movedChatFiles} 个对话文件到新位置` : '已保存，下次检索生效'
+              if (onDone) onDone(msg)
+              else setTunMsg(msg)
+            } else {
+              const msg = '保存失败：' + ((j && j.error) || '未知错误')
+              if (onDone) onDone(msg)
+              else setTunMsg(msg)
+            }
           })
-          .catch(e => setTunMsg('保存失败：' + e.message))
+          .catch(e => {
+            const msg = '保存失败：' + e.message
+            if (onDone) onDone(msg)
+            else setTunMsg(msg)
+          })
       }
       useEffect(() => { load(); loadTun(); loadImportant(); loadQwen() }, [])
 
@@ -316,10 +327,10 @@ window.__ModuleLoader__.load({
                     const j = await r.json()
                     if (j && j.ok && j.path) {
                       setDirInput(j.path)
-                      saveTun({ chatExportDir: j.path }) // 选好即迁移 + 保存
-                    } else if (j && j.ok) setTunMsg('没选目录（已取消）')
-                    else setTunMsg('选择失败：' + ((j && j.error) || '未知'))
-                  } catch (e) { setTunMsg('选择失败：' + e.message) }
+                      saveTun({ chatExportDir: j.path }, (m) => setDirMsg(m)) // 选好即迁移 + 保存
+                    } else if (j && j.ok) setDirMsg('没选目录（已取消）')
+                    else setDirMsg('选择失败：' + ((j && j.error) || '未知'))
+                  } catch (e) { setDirMsg('选择失败：' + e.message) }
                 },
               }, '更改'),
               h('button', {
@@ -328,13 +339,13 @@ window.__ModuleLoader__.load({
                   try {
                     const r = await fetch(API + '/open-dir', { method: 'POST' })
                     const j = await r.json()
-                    if (j && j.ok) setTunMsg('已打开：' + j.path)
-                    else setTunMsg('打开失败：' + ((j && j.error) || '未知'))
-                  } catch (e) { setTunMsg('打开失败：' + e.message) }
+                    if (j && j.ok) setDirMsg('已打开：' + j.path)
+                    else setDirMsg('打开失败：' + ((j && j.error) || '未知'))
+                  } catch (e) { setDirMsg('打开失败：' + e.message) }
                 },
               }, '打开目录'),
             ),
-            tunMsg ? h('div', { className: 'mk-muted', style: { marginTop: 6, fontSize: 12 } }, tunMsg) : null,
+            dirMsg ? h('div', { className: 'mk-muted', style: { marginTop: 6, fontSize: 12 } }, dirMsg) : null,
           ),
           h('div', { className: 'mk-card' },
             h('h3', null, 'Qwen 加速（可选）'),
@@ -389,7 +400,7 @@ window.__ModuleLoader__.load({
             searching ? h('div', { className: 'mk-none' }, '搜索中…') : null,
             results === null ? null
               : results.length === 0 ? h('div', { className: 'mk-none' }, `没找到「${q}」——换个说法试试`)
-                : h('div', { style: { marginTop: 8 } }, ...listRows(results.map(r => ({ ...r, now: `得分 ${r.score}` })), 'mention')),
+                : h('div', { style: { marginTop: 8 } }, ...listRows(results.map(r => ({ ...r, now: `得分 ${r.score}` })), 'search')),
           ),
           h('div', { className: 'mk-card' },
             h('h3', null, '记忆分层与遗忘'),

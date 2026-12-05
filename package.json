@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory-keeper",
-  "version": "0.8.8",
+  "version": "0.8.9",
   "description": "长期记忆守门员：状态卡、memory_check / memory_search / persona_edit 工具、回忆强化、侧栏记忆面板",
   "type": "module",
   "main": "lib/index.js",
@@ -17,7 +17,6 @@
   "files": [
     "lib/",
     "client/",
-    "models/Xenova/bge-small-zh-v1.5/",
     "cordis.patch.yml",
     "README.md",
     "docs/",
