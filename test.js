@@ -1169,17 +1169,19 @@ test('demoteSuperseded 非历史查询后移、历史查询保持原序', () => 
 
 test('pruneTail 只剪词面弱+向量掉崖的尾巴', () => {
   const rs = [
-    { id: 1, _rrf: 1.0, _vec: 90 },
-    { id: 2, _rrf: 0.9, _vec: 88 },
-    { id: 3, _rrf: 0.85, _vec: 80 },
-    { id: 4, _rrf: 0.8, _vec: 75 },
-    { id: 5, _rrf: 0.2, hits: 1, _vec: 30 },
-    { id: 6, _rrf: 0.18, hits: 1, _vec: 28 },
-    { id: 7, _rrf: 0.1, hits: 3, _vec: 20 },
+    { id: 1, _rrf: 1.0, _vec: 0.9 },
+    { id: 2, _rrf: 0.9, _vec: 0.88 },
+    { id: 3, _rrf: 0.85, _vec: 0.8 },
+    { id: 4, _rrf: 0.8, _vec: 0.75 },
+    { id: 5, _rrf: 0.2, hits: 1, _vec: 0.3 },
+    { id: 6, _rrf: 0.18, hits: 1, _vec: 0.28 },
+    { id: 7, _rrf: 0.1, hits: 3, _vec: 0.2 },
+    { id: 8, _rrf: 0.09, hits: 1, _vec: 0.75 },
   ]
   const out = pruneTail(rs, { v1: 0.8, minRelevance: 0.5 })
-  assert.ok(out.some((r) => r.id === 5) === false, '弱词面+掉崖剪掉')
+  assert.ok(!out.some((r) => r.id === 5), '弱词面+掉崖剪掉')
   assert.ok(out.some((r) => r.id === 7), 'hits>=2 强词面不剪')
+  assert.ok(out.some((r) => r.id === 8), '高向量（0.75）不剪')
   assert.equal(out.filter((r) => r.id <= 4).length, 4, '前 4 条永不剪')
 })
 
