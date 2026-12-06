@@ -11,8 +11,9 @@ import {
   scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
   pruneBackups, parseRelations, parseFacts, scanDueToday,
 } from './lib/state.js'
-import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect, annotateRelativeDates, capByGroup, clipAroundHit, expandNearby, entityStateChain, weekdayOf } from './lib/search.js'
+import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect, annotateRelativeDates, capByGroup, clipAroundHit, expandNearby, entityStateChain, weekdayOf, demoteSuperseded, pruneTail } from './lib/search.js'
 import { exportChatDay, copyDirTree } from './lib/export-chat.js'
+import { loadOrBuildSqlite } from './lib/sqlite-index.js'
 
 const makeCfg = () => {
   const root = mkdtempSync(join(tmpdir(), 'mk-'))
@@ -1135,7 +1136,6 @@ test('exportChatDay 导出指定日对话（幂等）', () => {
 })
 
 test('markTopicFreshness 3.1：无变更词不误标，有变更词成对标示', () => {
-  // 同主题、无变更词：不标过时（正常回忆/补充细节不误伤）
   const noChange = [
     { text: '咖啡店在人民路', date: '2026-12-01', score: 1 },
     { text: '咖啡店在新街口', date: '2026-12-03', score: 1 },
@@ -1152,4 +1152,54 @@ test('markTopicFreshness 3.1：无变更词不误标，有变更词成对标示'
   const nw = out2.find((r) => r.date === '2026-12-03')
   assert.ok(old._superseded, '旧条目标旧记录')
   assert.ok(nw._latest, '最新条目标最新状态')
+})
+
+test('demoteSuperseded 非历史查询后移、历史查询保持原序', () => {
+  const mk = () => [
+    { id: 1, _superseded: true },
+    { id: 2 },
+    { id: 3, _latest: true },
+  ]
+  const out = demoteSuperseded(mk(), '最近怎么样')
+  assert.equal(out[0].id, 3, '最新在前')
+  assert.equal(out[2].id, 1, '旧记录在后')
+  const hist = demoteSuperseded(mk(), '以前说过什么')
+  assert.equal(hist[0].id, 1, '历史查询保持原序')
+})
+
+test('pruneTail 只剪词面弱+向量掉崖的尾巴', () => {
+  const rs = [
+    { id: 1, _rrf: 1.0, _vec: 90 },
+    { id: 2, _rrf: 0.9, _vec: 88 },
+    { id: 3, _rrf: 0.85, _vec: 80 },
+    { id: 4, _rrf: 0.8, _vec: 75 },
+    { id: 5, _rrf: 0.2, hits: 1, _vec: 30 },
+    { id: 6, _rrf: 0.18, hits: 1, _vec: 28 },
+    { id: 7, _rrf: 0.1, hits: 3, _vec: 20 },
+  ]
+  const out = pruneTail(rs, { v1: 0.8, minRelevance: 0.5 })
+  assert.ok(out.some((r) => r.id === 5) === false, '弱词面+掉崖剪掉')
+  assert.ok(out.some((r) => r.id === 7), 'hits>=2 强词面不剪')
+  assert.equal(out.filter((r) => r.id <= 4).length, 4, '前 4 条永不剪')
+})
+
+
+test('SQLite 缓存一致性：carry 进 df、perFile 重建', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sqlite-'))
+  mkdirSync(join(dir, '日记'), { recursive: true })
+  writeFileSync(join(dir, '日记', '2026-12-01.md'), '## 换显卡\n\n折腾了一晚上终于点亮了，风扇还嗡嗡响\n', 'utf8')
+  const db = join(dir, 'index.db')
+  loadOrBuildSqlite([dir, join(dir, '日记')], db, 2)
+  const i2 = loadOrBuildSqlite([dir, join(dir, '日记')], db, 2)
+  const idx = i2.index || i2
+  assert.ok(Object.keys(idx.df || {}).some((k) => k.includes('显卡')), '缓存命中后 carry 词在 df 里')
+  assert.ok(idx.perFile && Object.keys(idx.perFile).length >= 1, 'perFile 重建')
+})
+
+test('copyDirTree 尾斜杠自保护（同目录 skipped:same 不删文件）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cdt-slash-'))
+  writeFileSync(join(dir, 'a.md'), 'x', 'utf8')
+  const r = copyDirTree(dir + '\\', dir)
+  assert.equal(r.skipped, 'same', '尾斜杠差异仍判同一目录')
+  assert.ok(existsSync(join(dir, 'a.md')), '文件没被删')
 })
