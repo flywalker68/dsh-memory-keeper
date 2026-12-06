@@ -1205,3 +1205,27 @@ test('copyDirTree 尾斜杠自保护（同目录 skipped:same 不删文件）', 
   assert.equal(r.skipped, 'same', '尾斜杠差异仍判同一目录')
   assert.ok(existsSync(join(dir, 'a.md')), '文件没被删')
 })
+
+test('exportChatDay 分工作区导出 + readChatDay 合并读', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sess2-'))
+  const wsA = mkdtempSync(join(tmpdir(), 'wsA-'))
+  const wsB = mkdtempSync(join(tmpdir(), 'wsB-'))
+  const t0 = new Date('2026-12-04T10:00:00+08:00').getTime()
+  const mkS = (dir, cwd, text) => {
+    mkdirSync(join(root, dir, 'session-x'), { recursive: true })
+    const lines = [
+      { type: 'session', cwd, time: t0 },
+      { type: 'user/message', time: t0, data: { content: [{ type: 'text', text }], source: { kind: 'user' } } },
+      { type: 'assistant/message', time: t0 + 1000, data: { content: [{ type: 'text', text: '收到' }] } },
+    ]
+    writeFileSync(join(root, dir, 'session-x', 'session.v4.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n'), 'utf8')
+  }
+  mkS('a', wsA, 'A区的消息')
+  mkS('b', wsB, 'B区的消息')
+  const r = exportChatDay({ ws: wsA, day: '2026-12-04', sessionsRoot: root })
+  assert.ok(r.ok && r.paths && r.paths.length === 2, '两个工作区各一个文件')
+  const nameA = wsA.replace(/\\/g, '/').split('/').pop()
+  assert.ok(r.paths.some((p) => p.includes(nameA)), 'A 区子目录存在')
+  const day = readChatDay(wsA, '2026-12-04', join(wsA, '对话记录'))
+  assert.ok(day.some((c) => c.text.includes('A区的消息')) && day.some((c) => c.text.includes('B区的消息')), 'readChatDay 合并两区')
+})

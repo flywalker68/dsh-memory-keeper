@@ -335,6 +335,10 @@ window.__ModuleLoader__.load({
               }, '更改'),
               h('button', {
                 className: 'mk-btn',
+                onClick: () => saveTun({ chatExportDir: '' }, (m) => setDirMsg(m)),
+              }, '恢复默认'),
+              h('button', {
+                className: 'mk-btn',
                 onClick: async () => {
                   try {
                     const r = await fetch(API + '/open-dir', { method: 'POST' })
