@@ -12,7 +12,7 @@ import {
   pruneBackups, parseRelations, parseFacts, scanDueToday,
 } from './lib/state.js'
 import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect, annotateRelativeDates, capByGroup, clipAroundHit, expandNearby, entityStateChain, weekdayOf, demoteSuperseded, pruneTail } from './lib/search.js'
-import { exportChatDay, copyDirTree } from './lib/export-chat.js'
+import { exportChatDay, copyDirTree, scanWorkspaces } from './lib/export-chat.js'
 import { loadOrBuildSqlite } from './lib/sqlite-index.js'
 import { apply } from './lib/index.js'
 
@@ -1273,4 +1273,22 @@ test('apply 冒烟：statusText 与 memory_search.execute 不崩（防 Reference
   } finally {
     try { if (flowBackup != null) writeFileSync(flowFile, flowBackup, 'utf8') } catch { /* ignore */ }
   }
+})
+test('scanWorkspaces 三层会话结构 + norm 去重', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sess-scan-'))
+  const mk = (enc, name, cwd) => {
+    mkdirSync(join(root, enc, name), { recursive: true })
+    const lines = [{ type: 'session', cwd, time: 1 }]
+    writeFileSync(join(root, enc, name, 'session.v4.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n'), 'utf8')
+  }
+  mk('encA', 'session-1', 'D:\\wsA')
+  mk('encA', 'session-2', 'D:\\wsA')
+  mk('encB', 'session-1', 'D:\\wsA') // 同 cwd 不同编码目录 → 合并
+  mk('encC', 'session-1', 'D:\\wsB')
+  const out = scanWorkspaces(root)
+  assert.equal(out.length, 2, '两个工作区')
+  const a = out.find((w) => w.cwd === 'D:\\wsA')
+  assert.equal(a.sessions, 3, '同工作区会话数合并')
+  const b = out.find((w) => w.cwd === 'D:\\wsB')
+  assert.ok(b && b.slug === 'wsb', 'slug 小写 basename')
 })

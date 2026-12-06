@@ -328,7 +328,7 @@ window.__ModuleLoader__.load({
         h('div', { style: { display: 'flex', gap: 14, marginBottom: 10, fontSize: 12, flexWrap: 'wrap' } },
           h('label', { style: { display: 'flex', alignItems: 'center', gap: 4 } }, h('input', { type: 'radio', name: 'em', checked: mode === 'all', onChange: () => { setChats({ ...c, exportMode: 'all' }); saveChatsTun({ exportMode: 'all' }) } }), '导出全部工作区'),
           h('label', { style: { display: 'flex', alignItems: 'center', gap: 4 } }, h('input', { type: 'radio', name: 'em', checked: mode === 'selected', onChange: () => { setChats({ ...c, exportMode: 'selected' }); saveChatsTun({ exportMode: 'selected' }) } }), '仅导出勾选的工作区'),
-          h('label', { style: { display: 'flex', alignItems: 'center', gap: 4, opacity: 0.6 } }, h('input', { type: 'radio', name: 'em', checked: mode !== 'all' && mode !== 'selected', disabled: true }), '默认（personas 优先）'),
+          h('label', { style: { display: 'flex', alignItems: 'center', gap: 4 } }, h('input', { type: 'radio', name: 'em', checked: mode !== 'all' && mode !== 'selected', onChange: () => { setChats({ ...c, exportMode: '' }); saveChatsTun({ exportMode: '' }) } }), '默认（personas 优先）'),
         ),
         (c.workspaces || []).length ? c.workspaces.map((w) => h('div', { key: w.cwd, style: { display: 'flex', alignItems: 'center', gap: 8, padding: '3px 0', fontSize: 12 } },
           h('input', { type: 'checkbox', checked: (c.exportWorkspaces || []).includes(w.cwd), disabled: chatsBusy, onChange: () => pick(w.cwd) }),
