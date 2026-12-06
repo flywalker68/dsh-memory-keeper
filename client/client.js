@@ -95,6 +95,22 @@ window.__ModuleLoader__.load({
       const [dirInput, setDirInput] = useState('')
       const [imp, setImp] = useState(null)
       const [tab, setTab] = useState('overview')
+      const [chats, setChats] = useState(null)
+      const [chatsBusy, setChatsBusy] = useState(false)
+      const loadChats = () => {
+        fetch(API + '/chats', { cache: 'no-store' })
+          .then(r => r.json())
+          .then(j => { if (j && j.ok) setChats(j) })
+          .catch(() => { /* ignore */ })
+      }
+      const saveChatsTun = (patch) => {
+        setChatsBusy(true)
+        fetch(API + '/tunables', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) })
+          .then(r => r.json())
+          .then(j => { if (j && j.ok) { loadChats(); setDirMsg('已保存') } else setDirMsg('保存失败：' + ((j && j.error) || '未知')) })
+          .catch(e => setDirMsg('保存失败：' + e.message))
+          .finally(() => setChatsBusy(false))
+      }
       const [qwen, setQwen] = useState(null)
       const [keyInput, setKeyInput] = useState('')
       const [qwenMsg, setQwenMsg] = useState('')
@@ -146,6 +162,7 @@ window.__ModuleLoader__.load({
           })
       }
       useEffect(() => { load(); loadTun(); loadImportant(); loadQwen() }, [])
+      useEffect(() => { if (tab === 'chats') loadChats() }, [tab])
 
       const loadQwen = () => {
         fetch(API + '/qwen', { cache: 'no-store' })
@@ -190,6 +207,7 @@ window.__ModuleLoader__.load({
       const TABS = [
         { id: 'overview', label: '概览' },
         { id: 'important', label: '重要的事' },
+        { id: 'chats', label: '对话记录' },
       ]
       const stats = [
         ['认识', data.daysKnown != null ? String(data.daysKnown) : '—', '天', data.firstSeen ? `初次 ${data.firstSeen}` : ''],
@@ -246,7 +264,96 @@ window.__ModuleLoader__.load({
           : h('div', { className: 'mk-muted' }, '加载中…'),
       )
 
-      return h('div', { className: 'mk-root' },
+      const chatsTab = () => {
+    const c = chats
+    if (!c) return h('div', { className: 'mk-card' }, h('div', { className: 'mk-muted' }, '加载中…'))
+    const mode = c.exportMode || ''
+    const pick = (workspace) => {
+      const sel = (c.exportWorkspaces || []).slice()
+      const i = sel.indexOf(workspace)
+      if (i >= 0) sel.splice(i, 1)
+      else sel.push(workspace)
+      setChats({ ...c, exportWorkspaces: sel, exportMode: 'selected' })
+      saveChatsTun({ exportMode: 'selected', exportWorkspaces: sel })
+    }
+    return h(React.Fragment, null,
+      h('div', { className: 'mk-card' },
+        h('h3', null, '保存位置与迁移'),
+        h('div', { className: 'mk-muted', style: { marginBottom: 10, fontSize: 12 } },
+          '每天自动导出对话到这里的 <工作区名>/YYYY-MM/ 下（各工作区分目录，不混一个文件）。默认在记忆库目录下的「对话记录/」。更改位置时旧数据整个移动过去、不留副本。'),
+        h('div', { style: { display: 'flex', gap: 8 } },
+          h('input', {
+            style: { flex: 1, minWidth: 0, background: 'var(--dsw-alias-bg-layer-2, #f5f5f5)', color: 'var(--dsw-alias-label-tertiary, #999)', cursor: 'default' },
+            readOnly: true,
+            value: c.chatDir || '',
+            title: '点「更改」选择新位置',
+          }),
+          h('button', { className: 'mk-btn', onClick: async () => {
+            try {
+              const r = await fetch(API + '/pick-dir', { method: 'POST' })
+              const j = await r.json()
+              if (j && j.ok && j.path) { setDirInput(j.path); saveTun({ chatExportDir: j.path }, (m) => { setDirMsg(m); loadChats() }) }
+              else if (j && j.ok) setDirMsg('没选目录（已取消）')
+              else setDirMsg('选择失败：' + ((j && j.error) || '未知'))
+            } catch (e) { setDirMsg('选择失败：' + e.message) }
+          } }, '更改'),
+          h('button', { className: 'mk-btn', onClick: () => saveTun({ chatExportDir: '' }, (m) => { setDirMsg(m); loadChats() }) }, '恢复默认'),
+          h('button', { className: 'mk-btn', onClick: async () => {
+            try {
+              const r = await fetch(API + '/open-dir', { method: 'POST' })
+              const j = await r.json()
+              if (j && j.ok) setDirMsg('已打开：' + j.path)
+              else setDirMsg('打开失败：' + ((j && j.error) || '未知'))
+            } catch (e) { setDirMsg('打开失败：' + e.message) }
+          } }, '打开目录'),
+        ),
+        h('div', { style: { marginTop: 8 } },
+          h('button', { className: 'mk-btn', onClick: async () => {
+            try {
+              const r = await fetch(API + '/export-yesterday', { method: 'POST' })
+              const j = await r.json()
+              if (j && j.ok) { const n = j.result && j.result.paths ? j.result.paths.length : 0; setDirMsg(n ? `已导出 ${n} 个文件` : '昨天没有需要导出的'); loadChats() }
+              else setDirMsg('导出失败：' + ((j && j.error) || '未知'))
+            } catch (e) { setDirMsg('导出失败：' + e.message) }
+          } }, '立即导出昨天'),
+        ),
+        dirMsg ? h('div', { className: 'mk-muted', style: { marginTop: 6, fontSize: 12 } }, dirMsg) : null,
+      ),
+      h('div', { className: 'mk-card' },
+        h('h3', null, '工作区识别与导出筛选'),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 } },
+          h('input', { type: 'checkbox', checked: !!c.autoExportChat, disabled: chatsBusy, onChange: (e) => { const v = e.target.checked; setChats({ ...c, autoExportChat: v }); saveChatsTun({ autoExportChat: v }) } }),
+          h('span', null, '每日自动导出对话（当天第一次构建时补昨天）'),
+        ),
+        h('div', { style: { display: 'flex', gap: 14, marginBottom: 10, fontSize: 12, flexWrap: 'wrap' } },
+          h('label', { style: { display: 'flex', alignItems: 'center', gap: 4 } }, h('input', { type: 'radio', name: 'em', checked: mode === 'all', onChange: () => { setChats({ ...c, exportMode: 'all' }); saveChatsTun({ exportMode: 'all' }) } }), '导出全部工作区'),
+          h('label', { style: { display: 'flex', alignItems: 'center', gap: 4 } }, h('input', { type: 'radio', name: 'em', checked: mode === 'selected', onChange: () => { setChats({ ...c, exportMode: 'selected' }); saveChatsTun({ exportMode: 'selected' }) } }), '仅导出勾选的工作区'),
+          h('label', { style: { display: 'flex', alignItems: 'center', gap: 4, opacity: 0.6 } }, h('input', { type: 'radio', name: 'em', checked: mode !== 'all' && mode !== 'selected', disabled: true }), '默认（personas 优先）'),
+        ),
+        (c.workspaces || []).length ? c.workspaces.map((w) => h('div', { key: w.cwd, style: { display: 'flex', alignItems: 'center', gap: 8, padding: '3px 0', fontSize: 12 } },
+          h('input', { type: 'checkbox', checked: (c.exportWorkspaces || []).includes(w.cwd), disabled: chatsBusy, onChange: () => pick(w.cwd) }),
+          h('span', { style: { fontFamily: 'monospace', fontSize: 11 } }, w.cwd),
+          w.personaId ? h('span', { className: 'mk-badge' }, '🐟 ' + w.personaId) : null,
+          h('span', { className: 'mk-muted' }, '· ' + w.sessions + ' 个会话 · ' + w.slug + '/'),
+        )) : h('div', { className: 'mk-none' }, '没扫到会话工作区'),
+        h('div', { style: { marginTop: 8, display: 'flex', gap: 8 } },
+          h('button', { className: 'mk-btn', onClick: loadChats }, '↻ 重新扫描'),
+          h('span', { className: 'mk-muted', style: { fontSize: 11, alignSelf: 'center' } }, '勾选只改「仅导出勾选」模式下的名单'),
+        ),
+      ),
+      h('div', { className: 'mk-card' },
+        h('h3', null, '最近导出归档'),
+        h('div', { className: 'mk-muted', style: { marginBottom: 8, fontSize: 12 } }, '已落盘的文件（最近 15 个）'),
+        (c.recent || []).length ? c.recent.map((r, i) => h('div', { key: i, style: { display: 'flex', gap: 8, padding: '3px 0', fontSize: 12 } },
+          h('span', { className: 'mk-badge' }, r.ws),
+          h('span', null, r.date),
+          h('span', { className: 'mk-muted' }, r.kb + ' KB'),
+        )) : h('div', { className: 'mk-none' }, '还没有导出文件'),
+      ),
+    )
+  }
+
+  return h('div', { className: 'mk-root' },
         h('div', { className: 'mk-wrap' },
           h('div', { className: 'mk-hero' },
             h('div', { style: { fontSize: 26 } }, '🐟'),
@@ -270,6 +377,7 @@ window.__ModuleLoader__.load({
             }, t.label)),
           ),
           tab === 'important' ? impPage : null,
+          tab === 'chats' ? chatsTab() : null,
           tab === 'overview' ? h(React.Fragment, null,
           h('div', { className: 'mk-stats' },
             ...stats.map(([k, n, u, sub], i) => h('div', { className: 'mk-stat', key: i },
@@ -307,49 +415,6 @@ window.__ModuleLoader__.load({
             h('div', { className: 'mk-muted', style: { marginTop: 10, fontSize: 12 } },
               '默认 1 行 / 400 字：一次检索约多 1.3K tokens（≈¥0.003）。嫌贵把上下文调 0，正文补全仍保留。'),
             tunMsg ? h('div', { className: 'mk-muted', style: { marginTop: 6, fontSize: 12 } }, tunMsg) : null,
-          ),
-          h('div', { className: 'mk-card' },
-            h('h3', null, '对话记录保存位置'),
-            h('div', { className: 'mk-muted', style: { marginBottom: 10, fontSize: 12 } },
-              '每天自动导出对话到这里的 YYYY-MM/ 下。默认在记忆库目录下的「对话记录/」（记忆库默认在 C 盘用户目录，和工作区解耦；建议不要改回工作区）。更改位置时选一个文件夹，对话记录会收进它下面的「对话记录/」里（不会散落在桌面），旧数据整个移动过去、不留副本。'),
-            h('div', { style: { display: 'flex', gap: 8 } },
-              h('input', {
-                style: { flex: 1, minWidth: 0, background: 'var(--dsw-alias-bg-layer-2, #f5f5f5)', color: 'var(--dsw-alias-label-tertiary, #999)', cursor: 'default' },
-                readOnly: true,
-                value: (tun && tun.chatDir) || dirInput || '',
-                title: '点「更改」选择新位置',
-              }),
-              h('button', {
-                className: 'mk-btn',
-                onClick: async () => {
-                  try {
-                    const r = await fetch(API + '/pick-dir', { method: 'POST' })
-                    const j = await r.json()
-                    if (j && j.ok && j.path) {
-                      setDirInput(j.path)
-                      saveTun({ chatExportDir: j.path }, (m) => setDirMsg(m)) // 选好即迁移 + 保存
-                    } else if (j && j.ok) setDirMsg('没选目录（已取消）')
-                    else setDirMsg('选择失败：' + ((j && j.error) || '未知'))
-                  } catch (e) { setDirMsg('选择失败：' + e.message) }
-                },
-              }, '更改'),
-              h('button', {
-                className: 'mk-btn',
-                onClick: () => saveTun({ chatExportDir: '' }, (m) => setDirMsg(m)),
-              }, '恢复默认'),
-              h('button', {
-                className: 'mk-btn',
-                onClick: async () => {
-                  try {
-                    const r = await fetch(API + '/open-dir', { method: 'POST' })
-                    const j = await r.json()
-                    if (j && j.ok) setDirMsg('已打开：' + j.path)
-                    else setDirMsg('打开失败：' + ((j && j.error) || '未知'))
-                  } catch (e) { setDirMsg('打开失败：' + e.message) }
-                },
-              }, '打开目录'),
-            ),
-            dirMsg ? h('div', { className: 'mk-muted', style: { marginTop: 6, fontSize: 12 } }, dirMsg) : null,
           ),
           h('div', { className: 'mk-card' },
             h('h3', null, 'Qwen 加速（可选）'),
