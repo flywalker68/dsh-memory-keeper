@@ -312,7 +312,8 @@ window.__ModuleLoader__.load({
             try {
               const r = await fetch(API + '/export-yesterday', { method: 'POST' })
               const j = await r.json()
-              if (j && j.ok) { const n = j.result && j.result.paths ? j.result.paths.length : 0; setDirMsg(n ? `已导出 ${n} 个文件` : '昨天没有需要导出的'); loadChats() }
+              if (j && j.ok && j.result && j.result.ok === false) setDirMsg('导出失败：' + (j.result.reason || '未知'))
+              else if (j && j.ok) { const n = j.result && j.result.paths ? j.result.paths.length : 0; setDirMsg(n ? `已导出 ${n} 个文件` : '昨天没有需要导出的'); loadChats() }
               else setDirMsg('导出失败：' + ((j && j.error) || '未知'))
             } catch (e) { setDirMsg('导出失败：' + e.message) }
           } }, '立即导出昨天'),
