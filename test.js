@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, utimesSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   localDate, dayShift, scanDiaries, dirSizeKb, parseSchedule,
@@ -14,6 +14,7 @@ import {
 import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect, annotateRelativeDates, capByGroup, clipAroundHit, expandNearby, entityStateChain, weekdayOf, demoteSuperseded, pruneTail } from './lib/search.js'
 import { exportChatDay, copyDirTree } from './lib/export-chat.js'
 import { loadOrBuildSqlite } from './lib/sqlite-index.js'
+import { apply } from './lib/index.js'
 
 const makeCfg = () => {
   const root = mkdtempSync(join(tmpdir(), 'mk-'))
@@ -1228,4 +1229,48 @@ test('exportChatDay 分工作区导出 + readChatDay 合并读', () => {
   assert.ok(r.paths.some((p) => p.includes(nameA)), 'A 区子目录存在')
   const day = readChatDay(wsA, '2026-12-04', join(wsA, '对话记录'))
   assert.ok(day.some((c) => c.text.includes('A区的消息')) && day.some((c) => c.text.includes('B区的消息')), 'readChatDay 合并两区')
+})
+
+test('apply 冒烟：statusText 与 memory_search.execute 不崩（防 ReferenceError）', async () => {
+  const home = join(homedir(), '.dsh')
+  const flowFile = join(home, 'memory-keeper-flow.json')
+  let flowBackup = null
+  try { flowBackup = readFileSync(flowFile, 'utf8') } catch { flowBackup = null }
+  try {
+    const memoryDir = mkdtempSync(join(tmpdir(), 'mem-smoke-'))
+    const workspace = mkdtempSync(join(tmpdir(), 'ws-smoke-'))
+    const sections = []
+    const tools = []
+    const sctx = {
+      effect: (fn) => { const d = fn(); return () => { try { d && d() } catch { /* ignore */ } } },
+      systemPrompt: {
+        section: (def) => { sections.push(def); return () => {} },
+        context: () => () => {},
+        getContextOrder: () => 100,
+      },
+    }
+    const wctx = { effect: () => () => {}, webServer: { register: () => () => {} } }
+    const ctx = {
+      on: () => () => {},
+      effect: (fn) => { const d = fn(); return () => { try { d && d() } catch { /* ignore */ } } },
+      inject: (deps, cb) => {
+        if (deps.includes('systemPrompt')) cb(sctx)
+        else if (deps.includes('webServer')) cb(wctx)
+      },
+      tools: { register: (t) => { tools.push(t) } },
+      workingDirectory: { get: () => '' },
+      logger: { info: () => {}, warn: () => {} },
+    }
+    await apply(ctx, { workspace, memoryDir, autoExportChat: false, chatExportDir: join(memoryDir, '对话记录') })
+    const status = sections.find((s) => s.name === 'memory-keeper:status')
+    assert.ok(status, '状态卡 section 已注册')
+    const txt = await status.text({ agent: undefined })
+    assert.ok(typeof txt === 'string', 'statusText 正常返回')
+    const ms = tools.find((t) => t.name === 'memory_search')
+    assert.ok(ms, 'memory_search 已注册')
+    const out = await ms.execute({ query: '冒烟测试' })
+    assert.ok(out && typeof out.text === 'string', 'memory_search.execute 不崩')
+  } finally {
+    try { if (flowBackup != null) writeFileSync(flowFile, flowBackup, 'utf8') } catch { /* ignore */ }
+  }
 })
