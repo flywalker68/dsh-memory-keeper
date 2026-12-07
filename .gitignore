@@ -32,3 +32,5 @@ smoke.js
 .local/
 .DS_Store
 Thumbs.db
+
+_tmp/
