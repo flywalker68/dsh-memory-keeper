@@ -1384,3 +1384,9 @@ test('memory_save fact 非法 due 明确报错 + important 非数字重要度兜
   const i = writeImportant(join(dir, '重要记忆.md'), { text: '测试重要', importance: 'abc' })
   assert.ok(i.ok && readFileSync(join(dir, '重要记忆.md'), 'utf8').includes('〔重要度 70〕'), '非数字 importance 兜底 70')
 })
+
+test('buildStatus 工作区不存在时给醒目提示（2026-12-07 加）', () => {
+  const r = buildStatus({ today: '2026-12-07', tomorrow: '2026-12-08', workspace: join(tmpdir(), 'dsh-no-workspace-xyz'), memoryDir: join(tmpdir(), 'dsh-no-mem-xyz'), staleDays: 45, chatDir: '' })
+  assert.ok(r.text.includes('工作区不存在'), '状态卡有警告')
+  assert.ok(r.raw.workspaceMissing === true, 'raw 透出 workspaceMissing')
+})
