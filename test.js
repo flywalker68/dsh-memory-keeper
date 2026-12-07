@@ -9,11 +9,12 @@ import { join } from 'node:path'
 import {
   localDate, dayShift, scanDiaries, dirSizeKb, parseSchedule,
   scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
-  pruneBackups, parseRelations, parseFacts, scanDueToday,
+  pruneBackups, parseRelations, parseFacts, scanDueToday, listRelations,
 } from './lib/state.js'
 import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect, annotateRelativeDates, capByGroup, clipAroundHit, expandNearby, entityStateChain, weekdayOf, demoteSuperseded, pruneTail } from './lib/search.js'
 import { exportChatDay, copyDirTree, scanWorkspaces } from './lib/export-chat.js'
 import { loadOrBuildSqlite } from './lib/sqlite-index.js'
+import { writeSlot, writeFact, writeImportant } from './lib/write.js'
 import { apply } from './lib/index.js'
 
 const makeCfg = () => {
@@ -1291,4 +1292,71 @@ test('scanWorkspaces 三层会话结构 + norm 去重', () => {
   assert.equal(a.sessions, 3, '同工作区会话数合并')
   const b = out.find((w) => w.cwd === 'D:\\wsB')
   assert.ok(b && b.slug === 'wsb', 'slug 小写 basename')
+})
+test('memory_save slot：新增/原地覆写/删除', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ms-slot-'))
+  const file = join(dir, '槽位.md')
+  const a = writeSlot(file, { key: '忌口', text: '不吃香菜', subkind: '偏好' })
+  assert.ok(a.ok && !a.replaced)
+  assert.ok(readFileSync(file, 'utf8').includes('- 〔槽:偏好:忌口〕不吃香菜'))
+  const b = writeSlot(file, { key: '忌口', text: '不吃香菜和葱', subkind: '偏好' })
+  assert.ok(b.ok && b.replaced, '同 key 原地覆写')
+  const txt = readFileSync(file, 'utf8')
+  assert.ok(txt.includes('不吃香菜和葱') && !txt.includes('不吃香菜\n'), '旧值被替换')
+  assert.equal((txt.match(/忌口/g) || []).length, 1, '不重复')
+  const c = writeSlot(file, { key: '忌口', action: 'delete' })
+  assert.ok(c.ok && c.deleted === 1, 'delete 删掉该行')
+  assert.ok(!readFileSync(file, 'utf8').includes('忌口'))
+})
+
+test('memory_save slot 到期行能被状态卡扫描识别', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ms-due-'))
+  const file = join(dir, '槽位.md')
+  writeSlot(file, { key: '体检', text: '上午空腹', subkind: '到期', due: '2026-12-15' })
+  const line = readFileSync(file, 'utf8').split('\n').find((l) => l.includes('〔槽:到期:2026-12-15〕'))
+  assert.ok(line && line.startsWith('- 〔槽:'), '槽位行格式与 buildStatus 扫描一致')
+})
+
+test('memory_save fact：parseFacts 能解析 speaker/due/precision', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ms-fact-'))
+  const file = join(dir, '事实行.md')
+  const r = writeFact(file, { text: '周五聚餐', date: '2026-12-07', speaker: '用户', due: '2026-12-11', precision: '精确' })
+  assert.ok(r.ok && /^F\d{6}-01$/.test(r.id), 'ID 形如 F261207-01')
+  const facts = parseFacts(dir, '2026-12-07')
+  const f = facts.find((x) => x.text.includes('周五聚餐'))
+  assert.ok(f && f.speaker === '用户' && f.due === '2026-12-11' && f.precision === '精确' && f.status === '现行')
+})
+
+test('memory_save fact replaces 把旧行标已取代且保留原文', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ms-rep-'))
+  const file = join(dir, '事实行.md')
+  writeFact(file, { text: '周三聚餐', date: '2026-12-07' })
+  const b = writeFact(file, { text: '改到周五了', date: '2026-12-07', replaces: '周三聚餐' })
+  assert.ok(b.ok && b.replaced === 1, '旧行被标已取代')
+  const txt = readFileSync(file, 'utf8')
+  assert.ok(txt.includes('周三聚餐') && txt.includes('〔状态:已取代〕'), '旧行保留原文并标已取代')
+  const facts = parseFacts(dir, '2026-12-07')
+  assert.ok(facts.find((x) => x.text.includes('周三聚餐')).status === '已取代')
+  assert.ok(facts.find((x) => x.text.includes('改到周五了')).status === '现行')
+})
+
+test('memory_save important：listRelations 解析 + 幂等', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ms-imp-'))
+  const file = join(dir, '重要记忆.md')
+  const a = writeImportant(file, { text: '她第一次主动说想人家', date: '2026-12-07', importance: 85 })
+  assert.ok(a.ok)
+  const rels = listRelations(dir, '2026-12-07')
+  const r = rels.find((x) => x.text.includes('她第一次主动'))
+  assert.ok(r && r.weight === 85, '重要度被解析')
+  const b = writeImportant(file, { text: '她第一次主动说想人家', date: '2026-12-07' })
+  assert.ok(b.skipped, '同正文幂等跳过')
+})
+
+test('memory_save persona scope：写记忆库/<id>/ 不串根目录', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ms-plan-'))
+  const sub = join(dir, 'dsh')
+  const r = writeSlot(join(sub, '槽位.md'), { key: '当前项目', text: '多鱼模式', subkind: '进行中' })
+  assert.ok(r.ok)
+  assert.ok(existsSync(join(sub, '槽位.md')), '子目录文件已建')
+  assert.ok(!existsSync(join(dir, '槽位.md')), '根目录没被写')
 })
