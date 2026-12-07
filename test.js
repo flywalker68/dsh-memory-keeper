@@ -1271,6 +1271,12 @@ test('apply 冒烟：statusText 与 memory_search.execute 不崩（防 Reference
     assert.ok(ms, 'memory_search 已注册')
     const out = await ms.execute({ query: '冒烟测试' })
     assert.ok(out && typeof out.text === 'string', 'memory_search.execute 不崩')
+    const msave = tools.find((t) => t.name === 'memory_save')
+    assert.ok(msave, 'memory_save 已注册')
+    const s1 = await msave.execute({ kind: 'slot', key: '测试键', text: '第一版' })
+    assert.ok(s1 && s1.replaced === 0, 'slot 新增 replaced=0')
+    const s2 = await msave.execute({ kind: 'slot', key: '测试键', text: '第二版' })
+    assert.ok(s2 && s2.replaced === 1 && typeof s2.replaced === 'number', 'slot 覆写 replaced=1（number，不撞 schema）')
   } finally {
     try { if (flowBackup != null) writeFileSync(flowFile, flowBackup, 'utf8') } catch { /* ignore */ }
   }
@@ -1359,4 +1365,22 @@ test('memory_save persona scope：写记忆库/<id>/ 不串根目录', () => {
   assert.ok(r.ok)
   assert.ok(existsSync(join(sub, '槽位.md')), '子目录文件已建')
   assert.ok(!existsSync(join(dir, '槽位.md')), '根目录没被写')
+})
+test('memory_save slot 精确键位：key 不误伤正文含同词的无关槽位', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ms-key-'))
+  const file = join(dir, '槽位.md')
+  writeSlot(file, { key: '作息', text: '晚上写插件到1点', subkind: '偏好' })
+  const r = writeSlot(file, { key: '插件', text: '在写多鱼模式', subkind: '进行中' })
+  assert.ok(r.ok && r.replaced === 0, '不匹配作息行')
+  const txt = readFileSync(file, 'utf8')
+  assert.ok(txt.includes('〔槽:偏好:作息〕晚上写插件到1点'), '作息行没被覆盖')
+  assert.ok(txt.includes('〔槽:进行中:插件〕在写多鱼模式'), '新行已加')
+})
+
+test('memory_save fact 非法 due 明确报错 + important 非数字重要度兜底', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ms-val-'))
+  const r = writeFact(join(dir, '事实行.md'), { text: '测试', due: '明天' })
+  assert.ok(!r.ok && /due/.test(r.reason), '非法 due 报错')
+  const i = writeImportant(join(dir, '重要记忆.md'), { text: '测试重要', importance: 'abc' })
+  assert.ok(i.ok && readFileSync(join(dir, '重要记忆.md'), 'utf8').includes('〔重要度 70〕'), '非数字 importance 兜底 70')
 })
