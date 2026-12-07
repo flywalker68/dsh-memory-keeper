@@ -20,7 +20,7 @@
     "cordis.patch.yml",
     "README.md",
     "docs/",
-    "examples/",
+    
     "scripts/"
   ],
   "dsh": {

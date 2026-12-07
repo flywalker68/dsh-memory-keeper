@@ -23,7 +23,7 @@
   - `dsh.profile.bundles` 数组加 `"dsh-memory-keeper"`
 - 然后在那个 profile 目录跑 `pnpm install`，重启 DSH
 - **验证**：`~/.dsh/memory-keeper.log` 出现 `已注册工具 memory_search`
-- **记忆库**：`~/.dsh/memory/` 下放 `.md` 文件即可，格式见 [`examples/记忆格式说明.md`](examples/记忆格式说明.md)
+- **记忆库**：`~/.dsh/memory/` 下放 `.md` 文件即可，格式见 [`docs/记忆格式说明.md`](docs/记忆格式说明.md)
 - **配置**：`workspace` **必须填绝对路径**。留空会用 `process.cwd()`，**实测在 DSH 里那是 profile 目录、不是工作区**——后果是「日记 0 篇、搜不到东西」，而且不报错。配置写在 `~/.dsh/profiles/<profile>/cordis.patch.yml`：
   ```yaml
   - id: memory-keeper
@@ -32,26 +32,11 @@
   ```
 - **检索引擎**：默认本地 bge-small（零依赖、离线可用）；配了百炼 key **且显式 `qwenEnabled: true`**（面板开关也算）才走 Qwen embedding + rerank，失败回退本地。首次检索会下 24 MB 模型，或把 `embeddingEnabled` 设 `false` 跳过
 
-## 如果要拿它跑评测基准
-
-（下面几条是踩过的坑，测之前请逐条确认）
-
-1. **必须通过工具 `memory_search` 调**，别直接 `import { searchMemory }`。
-   后者只走**词面**，绕过向量和融合——成绩会偏低，而且不会报错。作者自己就犯过一次。
-2. **看结果头有没有「（向量+词面）」**。
-   只有「仅词面」= 向量没起来（多半 sharp 没装好），先回去看安装那节。
-3. **时间窗口要抽查**。传了 `beforeDate` 之后，随便抽几题看返回的块——日期必须都 ≤ `beforeDate`。
-   两路（词面 / 向量）都要过滤才算数；只堵一路，未来记忆会从另一路漏回来，分数虚高且完全静默。
-4. **导入后核块数**。`buildIndex` 出来的 `chunks` 数应该接近历史轮数；差太多说明日期格式没被识别，
-   `beforeDate` 会直接失效（没日期的块不参与时间判断）。
-5. **判分别只看字符串相等**。这类基准的判据是语义的（`required` / `forbidden`），
-   「对不上」「矛盾」这种回答常常是对的，别一刀切判错。
-
 ## 开始使用
 
 > **三种向量方案，按环境挑**：
 > - **默认（本地）**：`Xenova/bge-small-zh-v1.5`（约 24 MB，int8），首次检索自动下载到插件的 `models/`，之后离线可用
-> - **可选（云端）**：配一个百炼 API key 且显式开启才用 Qwen embedding + rerank（旧块匹配口径实测 91.7% → 97.7%，非比赛/自然榜分数）；失败/超时/断网自动回退本地，见下面「可选：Qwen 加速」
+> - **可选（云端）**：配一个百炼 API key 且显式开启才用 Qwen embedding + rerank；失败/超时/断网自动回退本地，见下面「可选：Qwen 加速」
 > - **都不要**：配 `embeddingEnabled: false` → 纯字面检索，零下载、零 API
 
 ## 它解决什么问题
@@ -122,19 +107,7 @@
 
 - **v0.9.1 memory_save 统一写入**：新增 `memory_save` 工具（`kind: slot | fact | important`）——`slot` 写 `槽位.md`（同 `key` 原地覆写、`delete` 删行、到期槽自动配 `due`）；`fact` 写 `事实行.md`（自动唯一 ID `FYYMMDD-NN`、`speaker`/`precision`/`due`，传 `replaces` 时把匹配旧行标〔状态:已取代〕再写新行〔状态:现行〕，历史可翻）；`important` 写 `重要记忆.md`（自动夹 0~100 重要度、可选署名）；全程幂等（同正文跳过）、参数校验（`due` 格式 / `key` 去特殊字符）、写后立刻清状态卡缓存；多鱼 `scope:'persona'` 写 `记忆库/<id>/`；AGENTS 引导模型优先用它而不是手拼 Markdown。
 - **v0.9.0 多鱼模式 + 对话记录 Tab**：`personas` 配置（单鱼零配置 → 多鱼按工作区自动路由，根目录共享/子目录专属）；`curPersonaOf` 用 `ctx.inject(['workingDirectory'])` 零读盘取 cwd（精确 + 最长前缀）；`memory_search` scope 过滤（shared + 当前鱼，辅助通道追加后再滤）；`_lastQuery`/`compress-recall`/状态卡缓存按鱼分桶；对话记录按工作区分目录导出（`<工作区名>/YYYY-MM/`，`norm(cwd)` 归并、只导登记工作区）；面板「对话记录」Tab（位置迁移/工作区勾选/导出模式/立即导出昨天/归档一览）；`scanWorkspaces` 扫会话目录只解最新 1 个会话（性能护栏）；修全仓审计 P1（personaDrift 新格式、build 按鱼传 chatDir、chatDir 恢复默认 `||` 陷阱、Qwen query 向量回退本地、norm 去尾斜杠）。
-- **v0.8.9 日常提质（3.1+3.3+第三档）**：**改口成对标示**——同主题只有较新条目含变更词（改成/推迟/取消/翻篇…）才成对标〔旧记录·后续有更新〕/〔最新状态〕，无变更词的正常回忆不再硬标「可能过时」；**旧状态后移**（非历史查询时 `_latest` 排前、`_superseded` 排后，历史查询保持原序）；**保守型尾部剪枝**（`pruneEnabled`：只剪「词面弱+向量掉崖」的尾巴，前 4 条与扩展块永不剪）；**向量缓存内存复用**（按文件指纹缓存解码后的 Map，降 RSS 尖峰）；`memory_search` 默认 **top 15→10**；`loadRelationsAll` 合并扫盘（buildStatus / api/state 各 1 次）。
-- **v0.8.8 封存复盘修正（第一/二档）**：`caution` 升级为四条（不拼凑·半知情必坦白 / 纠偏与最新优先 / 分清主体与虚实 / 克制）；日期旁注与状态卡补**星期**（`weekdayOf`，UTC 计算）；`isCasualQuery` 收窄（只拦 ≤12 字纯情绪感叹）；路径尾反斜杠归一化；`entityStateChain` 内部 `beforeDate/afterDate/maxTurn` 过滤（防截止时间外变更被误补）。
-- **v0.8.7 对话记录解耦**：每日对话**自动导出**（每天第一次构建状态卡时补昨天，幂等/失败静默/只导一天）；保存位置可配（默认记忆库下「对话记录/」，面板可「更改」「打开目录」，改位置时整目录**移动**、同目录/父子护栏、同名按 mtime）；读取只走插件目录（`chat_search` 带日期/不带日期一致）；`memory_search` 索引排除对话记录。
-- **v0.8.6 召回增强**：`carry` 标题/上行继承（`## 二级标题` 下的无主语孤行能被标题词搜到，只进检索文本不入展示）；SQLite v3 加 `carry` 列；邻近轮展开（实验性默认关，端到端判分无净增）。
-- **v0.8.5 检索增强**：RRF 乘性 IDF 覆盖加权（`idfCoverageAlpha` 默认 0.3，防稀有词覆盖不足的块顶掉精确命中）；**相对日期旁注**（渲染时把「昨天/下周二」旁注成绝对日期，如 `昨天[2026-12-03 周四]`，不改原文）；**实体抽取**（高 IDF 重复词——人名/宠物名/物品名自动浮出，问答「最近/近况」时才补）；**「今天到期」每日一次注入**（扫 `〔到期:〕` / `〔槽:到期:〕` 两种标签，`_due_reminded.json` 去重不刷屏）；另修 P0/P1 一批（memory_check 崩溃、_rrf 撞 schema、SQLite 缓存丢实体/日期索引、旧序号兼容等）。
-
-- **v0.8.0 解耦**：记忆库**不再依赖固定文件名**——事实 / 槽位 / 关系片段（带〔重要度〕）**扫全库**；日程 / 画像 / 自我 / 自己想的**文件名可配置**（`scheduleFile` / `portraitFile` / `selfFile` / `notesFile`）；**新用户自动建骨架**（画像/自我/日程/槽位，只在文件不存在时建、不覆盖）；**文件名去掉序号**（`索引.md` / `用户画像.md` …），**旧名自动兜底**（`01-主人画像.md` 等仍然能读）。
-- **v0.7.x SLOTS 槽位**：记忆库加 `槽位.md`（硬偏好/进行中/到期日程），状态卡每次注入、≤400 字；**到期条目自动退场**（`〔槽:到期:YYYY-MM-DD〕` 过了当天自动隐掉）。治「该提时提」的漏召回。
-- **v0.6.x 日常轻量化**：
-  - **今日快照**：状态卡注入「硬约束 + 今日到期 + 最近两天线索」（≤400 字，纯本地）
-  - **短句拼上轮**：当前查询短（≤8 字）或含指代词时，自动拼上次检索的 query
-  - **RRF 时间衰减**（`recencyHalfLife`，**默认关**）：开了之后双配额（衰减版 + 纯相关补位），翻旧账词（以前/去年/记得吗）自动关衰减
-- **Qwen 默认关闭**（v0.6.3）：本地 bge-small 够用；要开就在配置里显式写 `qwenEnabled: true`（面板保存的 key/开关优先）
+- **早期版本概览**：v0.8.x 检索增强与对话解耦（改口成对标示 / carry / IDF 覆盖加权 / 日期旁注 / 对话自动导出）；v0.7 SLOTS 槽位；v0.6 日常轻量化（今日快照 / 短句拼上轮 / 时间衰减默认关 / Qwen 默认关）——详见 git 历史。
 
 > **插件只管「能力」。** 每天该读什么、该记什么、写完怎么检查、什么时候清理——这些规则不在代码里，见 [运行规则参考](docs/运行规则.md)。不配这一层，装上也是空转。
 
@@ -181,7 +154,7 @@
     qwenTimeoutMs: 5000       # 单次超时；超时即回退
 ```
 
-**实测收益**（714 题、块匹配口径）：本地 91.7% → Qwen embedding 93.7% → 再加 rerank **97.7%**。
+
 
 **代价**：
 - 首次要把全部块编码成 Qwen 向量（几百块约半分钟，存 `memory-vectors-qwen.json`，之后增量）
@@ -326,7 +299,7 @@ node -e "import('@xenova/transformers').then(async m => { const p = await m.pipe
 
 ### `pnpm install --offline` 失败
 
-profile 里有从 GitHub 直接拉的包（比如 `heybox`），它们不在本地 store 里，`--offline` 会找不到。用：
+profile 里有从 GitHub 直接拉的包（第三方插件），它们不在本地 store 里，`--offline` 会找不到。用：
 
 ```bash
 pnpm install --prefer-offline
@@ -358,7 +331,7 @@ pnpm install --prefer-offline
 ├── 自我.md        # 角色自己：我是谁 + 设定 + 在意的事
 ├── 日程.md        # 近期安排
 ├── 日常规则.md    # 行为规则：写什么、怎么查、什么时候清
-├── 姐妹.md        # 姐妹（另一个 AI 人格）的记录
+
 ├── 自己想的.md    # 自己冒出来的念头（不是用户说的）
 ├── 进行中.md      # 没做完的事，换会话时读它接上
 ├── 重要记忆.md    # 关系片段（〔重要度〕必填；〔署名〕可选，仅多 agent 共用时标；不自动淘汰）
@@ -370,9 +343,8 @@ pnpm install --prefer-offline
 
 三样东西可以看：
 
-- **[`examples/怎么用这套记忆库.md`](examples/怎么用这套记忆库.md)** —— 日常怎么维护（开场读什么、日记何时写、什么时候清理）。**想快点用起来就先看这个**
-- **[`examples/记忆库示例/`](examples/记忆库示例/)** —— 一个能直接抄的骨架（四个文件，`cp` 过去改改就能用）
-- **[`examples/记忆格式说明.md`](examples/记忆格式说明.md)** —— 每种格式认不认得出、哪些会被跳过、日期 / 日程 / 钩子怎么标
+- **[`docs/怎么用这套记忆库.md`](docs/怎么用这套记忆库.md)** —— 日常怎么维护（开场读什么、日记何时写、什么时候清理）。**想快点用起来就先看这个**
+- **[`docs/记忆格式说明.md`](docs/记忆格式说明.md)** —— 每种格式认不认得出、哪些会被跳过、日期 / 日程 / 钩子怎么标
 
 ## 最小规则示例（复制进你的 `AGENTS.md`）
 
@@ -440,16 +412,13 @@ node scripts/import-history.mjs ./histories ./memory
 | `entityEnabled` | `true` | 实体召回：**问「最近/近况/现在」**时才补实体最新块（2.2 实测常规查询收益 0，已收窄触发） |
 | `dateIndexEnabled` | `true` | 日期直达：query 带日期时直接取那天的块（独立小配额） |
 | `lifecycleEnabled` | `true` | 生命周期标注：同主题且**较新条目含变更词**时成对标〔旧记录·后续有更新〕/〔最新状态〕（只标注不删；无变更词不误标） |
-| `entityGraphEnabled` | `false` | 实体共现跳（实验性；2.2 实测 0 命中，默认关） |
-| `nearbyExpand` | `false` | 邻近轮展开（实验性；检索交付 +4.5pp 但端到端判分无净增，默认关） |
+| `entityGraphEnabled` / `nearbyExpand` / `mmrEnabled` / `capPerDay` | 全关 | 实验性开关，默认全关（按需在配置里打开） |
 | `stateChain` | `true` | 改口补捞：一跳命中后对 query 最稀有词只补「其后含变更词的最晚一条」（治「之前说 X 后来改成 Y」，纯本地零成本） |
 | `pruneEnabled` | `true` | 保守型尾部剪枝：过闸门后只剪「词面弱（hits<2）+ 向量明显掉崖」的尾巴（前 4 条与扩展块永不剪），省 token 降噪声 |
 | `personas` | `[]` | 多鱼路由：`[{id, workspace}]`；留空 = 单鱼模式（根目录共享）；填了按会话工作区自动匹配——人设读 `记忆库/<id>/`（根兜底）、对话记录读 `对话记录/<工作区名>/` |
 | `autoExportChat` | `true` | 每日对话自动导出（每天第一次构建状态卡时补昨天的对话记录，幂等/失败静默/只导一天） |
 | `exportWorkspaces` | `[]` | 自动导出的工作区筛选（空 = 导出所有工作区） |
 | `chatExportDir` | 空 | 对话记录父目录（空 = 记忆库下「对话记录/」；选目录后插件会建「对话记录/」子目录并整目录移动旧数据） |
-| `mmrEnabled` | `false` | MMR 去冗余（实验性；dev 100 题实测微负，默认关） |
-| `capPerDay` | `0` | 同天限额挤占治理（实验性；实测负收益，默认关） |
 | `qwenEnabled` | `false` | Qwen 总开关（v0.6.3 起默认关；开了且配了 key 才走 Qwen） |
 | `qwenEmbedding` / `qwenRerank` / `qwenDimensions` | `true` / `true` / `1024` | Qwen 子开关与向量维度（仅 `qwenEnabled` 打开时生效） |
 | `slotFile` / `scheduleFile` / `portraitFile` / `selfFile` / `notesFile` | 见文件名 | 记忆库各文件可自定义；旧序号名（`01-主人画像.md` 等）自动兜底 |
@@ -464,7 +433,6 @@ node scripts/import-history.mjs ./histories ./memory
 - **索引自动重建**：比源文件指纹（路径+大小+mtime），文件一变立刻重建，不靠人记得跑
 - **向量存储用 JSON + base64**，暴力余弦；500 块规模下毫秒级，不需要向量数据库
 - **融合用 RRF**：两路都进候选，按名次融合
-- **试过但不用的**：换更大的 embedding（bge-base：C-MTEB 高 7.7 分，在咱们库上 MRR 0.549→0.479、hit@20 80→75、建库慢 11 倍）；换新一代模型（**bge-m3**：44 题调参集纯向量 hit@10 **29→29**，建向量慢约 10 倍；命中集与 bge-small **5 换 5**，共同失手的 10 题排名 **17~280 名**）；cross-encoder reranker（零收益且吃 1.3 GB 内存）；**本地精排（Qwen3-Reranker-0.6B + llama.cpp Vulkan，2026-12-07）**：200 题严格对照 B 多对 16 / 少对 17（净 −1 单元，A_avg 42.54→42.73 在噪声内）、单题 25 候选平均 885ms/P95 1082ms、常驻 610MB——现役 BM25+bge+IDF 覆盖+改口补捞已够硬，0.6B 对「单句直答」稳、对跨轮隐式线索反而误杀；不接插件；查询扩展（池里本来有答案时没用：目标子集 26 题 0→3，反噬对照 18 题 18/18→16/18；池里没答案时也救不动）
 - **块粒度是总约束**：余弦挤在 0.70~0.76（短文本方差压缩）、bge-base 反而更差（块里信息量不够，多出来的容量用不上）、聚簇不成立（物理相邻 ≠ 语义相邻）、查询扩展救不回、top=10 的 +10pp——全是「一行一块太碎」的不同侧面。top=10 **不是检索变准了，是用返回预算硬凑碎片化**，所以 12 块就平、20 块才再 +1 题，补偿有天花板。真要合并块粒度会改 `text` → `chunkKey` 失效 → 向量全废 → 升 schema + 重建 + 重跑，代价和换模型、换库同档
 - **索引字段改动必须同步三处**：切块提取、序列化（返回结构）、schema 版本——漏一处就是字段丢失或索引不重建
 - **返回层补全不在此列**：`full` / `context` 是命中后回原文件读的，不进索引、不参与打分，`text` 一个字节都不动（`chunkKey = md5(text)`，动了它整个向量文件作废）。所以这类改动不用升 schema 版本、也不用重建索引——改完索引快照逐字节相同，可以拿这个当硬验收
@@ -486,7 +454,6 @@ node scripts/import-history.mjs ./histories ./memory
 | **`link:` 的路径格式** | 作者本机是 `link:C:/Users/<用户名>/.dsh/plugins/dsh-memory-keeper`（正斜杠）；Windows 反斜杠没试过 |
 | ~~`workspace` 留空时的行为~~ **已确认（坏消息）** | 实测 `process.cwd()` 在 DSH 里是 **profile 目录**，不是工作区 → 日记 0 篇、搜不到东西且不报错。**必须显式填绝对路径**；代码现在会打 WARN |
 | **日志路径** | 作者本机是 `~/.dsh/memory-keeper.log`；不同系统或配置可能不同 |
-| ~~关掉 `embeddingEnabled` 的效果~~ **已实测（2026-12-04）** | dev 100 题候选 any：纯词面 **55.1%** vs BM25+bge 融合 **59.6%**——**bge 值 +4.5pp**；关掉只是退化成纯字面，能跑但明显偏低 |
 | **面板（client）在 Web UI 里的样子** | 代码在 `client/client.js`，但没在其他人的 DSH 版本上试过 |
 
 如果你踩到上面任何一条，开个 issue 说一声——这几处正是需要真实环境验证的地方，比作者自己在本机猜有用。
