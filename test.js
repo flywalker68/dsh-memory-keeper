@@ -1457,3 +1457,33 @@ test('BM25F：titleM 兼容 "- **日期 · 标题**"（relations.md 写法）', 
   const r = searchMemory({ chunks, df }, '咖啡店新开', 5, {})
   assert.ok(r.length >= 1 && r[0].line === 0, '标题块排前（head 命中）')
 })
+
+test('writeFact replaces：旧行同时含〔状态:已取代〕与〔已改为:...〕（v0.9.3）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ms-rep-'))
+  const file = join(dir, '事实行.md')
+  writeFact(file, { text: '周三复查', date: '2026-12-01' })
+  writeFact(file, { text: '28号复查', date: '2026-12-02', replaces: '周三复查' })
+  const txt = readFileSync(file, 'utf8')
+  const oldLine = txt.split('\n').find((l) => l.includes('周三复查') && l.includes('已取代'))
+  assert.ok(oldLine && oldLine.includes('〔已改为:28号复查〕'), '旧行带已改为摘要')
+  const facts = parseFacts(dir, '2026-12-02')
+  const old = facts.find((x) => x.text && x.text.includes('周三复查'))
+  assert.ok(old && old.status === '已取代', 'parseFacts 仍识别为已取代')
+})
+
+test('formatResultLines：未来到期行动态剩余天数（v0.9.3）', () => {
+  const fmt = (due, today) => formatResultLines([{ file: 'f', line: 1, text: `- **2026-12-01** · 复查 〔到期:${due}〕`, score: 1, why: ['复查'], date: '2026-12-01' }], () => 0, { today })[0]
+  assert.ok(fmt('2026-12-08', '2026-12-08').includes('〔今天到期〕'), '今天')
+  assert.ok(fmt('2026-12-09', '2026-12-08').includes('〔明天到期〕'), '明天')
+  assert.ok(fmt('2026-12-13', '2026-12-08').includes('〔还有 5 天到期〕'), '5 天后')
+  assert.ok(!/〔(?:今天|明天|还有 \d+ 天)到期〕/.test(fmt('2026-12-01', '2026-12-08')), '过去不加标签')
+  assert.ok(!fmt('2026-12-09', '2026-12-08').includes('}，'), '渲染结果不含多余右花括号')
+})
+
+test('mentionKey/clipAroundHit 代理对安全截断（v0.9.3）', () => {
+  const key = mentionKey('f.md', '🎉'.repeat(20))
+  assert.ok(key.isWellFormed(), 'mentionKey 不产生孤立代理对')
+  const txt = '关键词🎉🎉🎉🌊🌊🌊' + 'x'.repeat(50)
+  const out = clipAroundHit(txt, ['关键词'], 10)
+  assert.ok(out.isWellFormed(), 'clipAroundHit 不产生孤立代理对')
+})
