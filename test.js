@@ -1271,6 +1271,9 @@ test('apply 冒烟：statusText 与 memory_search.execute 不崩（防 Reference
     assert.ok(ms, 'memory_search 已注册')
     const out = await ms.execute({ query: '冒烟测试' })
     assert.ok(out && typeof out.text === 'string', 'memory_search.execute 不崩')
+    if (Array.isArray(out.results)) {
+      for (const r of out.results) assert.ok(!Object.keys(r).some((k) => k.startsWith('_')), 'results 无 _ 前缀内部键')
+    }
     const msave = tools.find((t) => t.name === 'memory_save')
     assert.ok(msave, 'memory_save 已注册')
     const s1 = await msave.execute({ kind: 'slot', key: '测试键', text: '第一版' })
@@ -1389,4 +1392,68 @@ test('buildStatus 工作区不存在时给醒目提示（2026-12-07 加）', () 
   const r = buildStatus({ today: '2026-12-07', tomorrow: '2026-12-08', workspace: join(tmpdir(), 'dsh-no-workspace-xyz'), memoryDir: join(tmpdir(), 'dsh-no-mem-xyz'), staleDays: 45, chatDir: '' })
   assert.ok(r.text.includes('工作区不存在'), '状态卡有警告')
   assert.ok(r.raw.workspaceMissing === true, 'raw 透出 workspaceMissing')
+})
+
+test('BM25F：槽位键压过长日记正文（Gate 1）', () => {
+  const chunks = [
+    { file: 'f', line: 0, text: '今天的日记里提到了咖啡、咖啡机、咖啡豆和咖啡店，但都是流水账正文，没有结构化标签 ' + 'x'.repeat(200), date: '2026-12-01' },
+    { file: 'f', line: 1, text: '- 〔槽:偏好:咖啡〕只喝美式，不加糖', date: '2026-12-01' },
+  ]
+  const df = {}
+  for (const c of chunks) for (const g of grams(c.text).keys()) df[g] = (df[g] || 0) + 1
+  const r = searchMemory({ chunks, df }, '咖啡偏好', 5, {})
+  assert.ok(r.length >= 1, '有结果')
+  assert.ok(r[0].line === 1, '槽位排在长日记前（head 加权生效）')
+})
+
+test('BM25F：大量空 head 无 NaN（非空均值）', () => {
+  const chunks = []
+  for (let i = 0; i < 100; i++) chunks.push({ file: 'f', line: i, text: '普通日记第' + i + '条，没有结构化标签', date: '2026-12-01' })
+  chunks.push({ file: 'f', line: 100, text: '- 〔槽:偏好:测试〕结构化槽位', date: '2026-12-01' })
+  const df = {}
+  for (const c of chunks) for (const g of grams(c.text).keys()) df[g] = (df[g] || 0) + 1
+  const r = searchMemory({ chunks, df }, '测试', 10, {})
+  assert.ok(r.length >= 1, '有结果')
+  for (const x of r) assert.ok(Number.isFinite(x.score), 'score 有限：' + x.score)
+  assert.ok(r[0].line === 100, '槽位命中')
+})
+
+test('BM25F：纯正文无标签时稳定出结果', () => {
+  const chunks = [
+    { file: 'f', line: 0, text: '用户喜欢喝咖啡', date: '2026-12-01' },
+    { file: 'f', line: 1, text: '用户喜欢喝茶', date: '2026-12-01' },
+  ]
+  const df = {}
+  for (const c of chunks) for (const g of grams(c.text).keys()) df[g] = (df[g] || 0) + 1
+  const r = searchMemory({ chunks, df }, '咖啡', 5, {})
+  assert.ok(r.length >= 1 && r[0].line === 0, '正文命中')
+  assert.ok(Number.isFinite(r[0].score), 'score 有限')
+})
+
+test('BM25F 开关是真开关：bm25f:false 走旧单字段 BM25（2026-12-08 修）', () => {
+  const chunks = [
+    { file: 'f', line: 0, text: '日记正文里反复提到咖啡机、咖啡豆、咖啡店，流水账 ' + 'x'.repeat(200), date: '2026-12-01' },
+    { file: 'f', line: 1, text: '- 〔槽:偏好:咖啡〕只喝美式', date: '2026-12-01' },
+  ]
+  const df = {}
+  for (const c of chunks) for (const g of grams(c.text).keys()) df[g] = (df[g] || 0) + 1
+  const index = { chunks, df }
+  const on = searchMemory(index, '美式', 5, { bm25f: true })
+  const off = searchMemory(index, '美式', 5, { bm25f: false })
+  const onB = on.find((x) => x.line === 1)
+  const offB = off.find((x) => x.line === 1)
+  assert.ok(onB && offB, '两路都命中 B')
+  assert.ok(onB.score !== offB.score, '同一块开/关分数不同（真切换）：' + onB.score + ' vs ' + offB.score)
+  assert.ok(onB.score > offB.score, 'head 加权让 BM25F 分更高：' + onB.score + ' > ' + offB.score)
+})
+
+test('BM25F：titleM 兼容 "- **日期 · 标题**"（relations.md 写法）', () => {
+  const chunks = [
+    { file: 'f', line: 0, text: '- **2026-12-01 · 咖啡店新开的**：正文内容在这里', date: '2026-12-01' },
+    { file: 'f', line: 1, text: '咖啡店新开 普通正文，没有标题 ' + 'x'.repeat(200), date: '2026-12-01' },
+  ]
+  const df = {}
+  for (const c of chunks) for (const g of grams(c.text).keys()) df[g] = (df[g] || 0) + 1
+  const r = searchMemory({ chunks, df }, '咖啡店新开', 5, {})
+  assert.ok(r.length >= 1 && r[0].line === 0, '标题块排前（head 命中）')
 })
