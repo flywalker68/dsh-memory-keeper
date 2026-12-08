@@ -412,7 +412,6 @@ node scripts/import-history.mjs ./histories ./memory
 | `entityEnabled` | `true` | 实体召回：**问「最近/近况/现在」**时才补实体最新块 |
 | `dateIndexEnabled` | `true` | 日期直达：query 带日期时直接取那天的块（独立小配额） |
 | `lifecycleEnabled` | `true` | 生命周期标注：同主题且**较新条目含变更词**时成对标〔旧记录·后续有更新〕/〔最新状态〕（只标注不删；无变更词不误标） |
-| `entityGraphEnabled` / `nearbyExpand` / `mmrEnabled` / `capPerDay` | 全关 | 实验性开关，默认全关（按需在配置里打开） |
 | `stateChain` | `true` | 改口补捞：一跳命中后对 query 最稀有词只补「其后含变更词的最晚一条」（治「之前说 X 后来改成 Y」，纯本地零成本） |
 | `pruneEnabled` | `true` | 保守型尾部剪枝：过闸门后只剪「词面弱（hits<2）+ 向量明显掉崖」的尾巴（前 4 条与扩展块永不剪），省 token 降噪声 |
 | `personas` | `[]` | 多鱼路由：`[{id, workspace}]`；留空 = 单鱼模式（根目录共享）；填了按会话工作区自动匹配——人设读 `记忆库/<id>/`（根兜底）、对话记录读 `对话记录/<工作区名>/` |

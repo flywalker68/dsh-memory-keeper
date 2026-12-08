@@ -9,12 +9,14 @@ import { join } from 'node:path'
 import {
   localDate, dayShift, scanDiaries, dirSizeKb, parseSchedule,
   scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
-  pruneBackups, parseRelations, parseFacts, scanDueToday, listRelations,
+  pruneBackups, parseRelations, parseFacts, scanDueToday, listRelations, loadRelationsAll, extractWho,
 } from './lib/state.js'
-import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, mmrSelect, annotateRelativeDates, capByGroup, clipAroundHit, expandNearby, entityStateChain, weekdayOf, demoteSuperseded, pruneTail } from './lib/search.js'
+import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, annotateRelativeDates, clipAroundHit, entityStateChain, weekdayOf, demoteSuperseded, pruneTail, residualMerge } from './lib/search.js'
 import { exportChatDay, copyDirTree, scanWorkspaces } from './lib/export-chat.js'
 import { loadOrBuildSqlite } from './lib/sqlite-index.js'
 import { writeSlot, writeFact, writeImportant } from './lib/write.js'
+import { safeSlice, clipSentenceSafe, isSentEnd } from './lib/text.js'
+import { cos, chunkKey, ensureChunkVectors } from './lib/embedding.js'
 import { apply } from './lib/index.js'
 
 const makeCfg = () => {
@@ -971,17 +973,6 @@ test('rrfMerge IDF 覆盖加权（乘性，不吞 RRF）', () => {
   assert.equal(on[0].line, 1, '覆盖率高的一条被乘性加权顶上来')
 })
 
-test('mmrSelect 去冗余：相似碎片不让位', () => {
-  const rs = [
-    { file: 'a.md', line: 1, text: '咖啡店改成了人民路分店', score: 10 },
-    { file: 'a.md', line: 2, text: '咖啡店改成了人民路分店 另一条', score: 9 },
-    { file: 'b.md', line: 3, text: '下午开会讨论预算', score: 7 },
-  ]
-  const out = mmrSelect(rs, 2, { lambda: 0.75 })
-  assert.equal(out[0].line, 1, '最高分先选')
-  assert.equal(out[1].line, 3, '第二条选不同话题的，而不是相似碎片')
-})
-
 test('annotateRelativeDates 相对日期旁注（带护栏）', () => {
   // 基本 + 跨年
   assert.equal(annotateRelativeDates('昨天刚修完', '2026-12-04'), '昨天[2026-12-03 周四]刚修完')
@@ -998,19 +989,6 @@ test('annotateRelativeDates 相对日期旁注（带护栏）', () => {
   assert.equal(annotateRelativeDates('下周二[2026-12-08]复查', '2026-12-04'), '下周二[2026-12-08]复查')
   // 无锚点不换
   assert.equal(annotateRelativeDates('昨天刚修完', ''), '昨天刚修完')
-})
-
-test('capByGroup 同一天最多占 2 条，超额后移补位', () => {
-  const rs = [
-    { file: 'a.md', line: 1, text: '同一天的第一条', date: '2026-12-01' },
-    { file: 'a.md', line: 2, text: '同一天的第二条', date: '2026-12-01' },
-    { file: 'a.md', line: 3, text: '同一天的第三条', date: '2026-12-01' },
-    { file: 'a.md', line: 4, text: '另一天的事', date: '2026-12-02' },
-  ]
-  const out = capByGroup(rs, 3, { cap: 2 })
-  assert.equal(out.length, 3)
-  assert.equal(out.filter((r) => r.date === '2026-12-01').length, 2, '同一天最多 2 条')
-  assert.equal(out[2].date, '2026-12-02', '超额的同天块后移，别的天补上')
 })
 
 test('scanDueToday 只收今天的到期（两种标签都认）', () => {
@@ -1041,17 +1019,6 @@ test('carry 标题继承：标题下的无主语行能被标题词搜到', () =>
   assert.ok(hits.length >= 1, '搜得到标题下的孤行')
   assert.ok(hits[0].text.includes('点亮'), '命中的是孤行正文')
   assert.ok(!hits[0].text.includes('换显卡'), '展示原文不含 carry')
-})
-
-test('expandNearby 命中块同文件 ±2 行追加（不重复命中本身）', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'near-'))
-  writeFileSync(join(dir, 'a.md'), '- **2026-12-01** · 第一行内容很长很长\n- **2026-12-01** · 第二行内容很长很长\n- **2026-12-01** · 第三行目标内容很长\n- **2026-12-01** · 第四行内容很长很长\n- **2026-12-01** · 第五行内容很长很长\n', 'utf8')
-  const index = buildIndex([dir])
-  const hit = searchMemory(index, '目标', 5, {})
-  assert.ok(hit.length >= 1)
-  const near = expandNearby(index, hit, { span: 2, maxAdd: 10 })
-  assert.ok(near.length >= 2, '前后行被展开')
-  assert.ok(near.every((r) => !hit.some((h) => h.file === r.file && h.line === r.line)), '不重复命中本身')
 })
 
 test('copyDirTree 把对话记录整个搬到新位置（移动语义：源清空、同名保留新版本）', () => {
@@ -1486,4 +1453,187 @@ test('mentionKey/clipAroundHit 代理对安全截断（v0.9.3）', () => {
   const txt = '关键词🎉🎉🎉🌊🌊🌊' + 'x'.repeat(50)
   const out = clipAroundHit(txt, ['关键词'], 10)
   assert.ok(out.isWellFormed(), 'clipAroundHit 不产生孤立代理对')
+})
+
+
+// ── v0.9.4 审计修复回归 ───────────────────────────────────────────────
+test('scanFactConflicts 跳过〔状态:已取代〕且 extractWho 忽略〔已改为:〕（v0.9.4）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'conflict-'))
+  try {
+    writeFileSync(join(dir, '事实行.md'), [
+      '- **2026-12-01** · 称呼改成了「老板」 〔状态:已取代〕〔已改为:叫主人〕',
+      '- **2026-12-02** · 称呼叫「主人」 〔状态:现行〕〔说话:用户〕',
+    ].join('\n') + '\n', 'utf8')
+    const c = scanFactConflicts(dir)
+    assert.equal(c.find((x) => x.topic === '称呼'), undefined, '已取代行不参与冲突计数')
+    assert.equal(extractWho('〔重要度 80〕〔状态:现行〕〔已改为:新称呼〕'), null, '已改为不是署名')
+    assert.equal(extractWho('〔重要度 80〕〔时间精度:精确〕〔验证:已核〕'), null, '时间精度/验证不是署名')
+    assert.equal(extractWho('〔重要度 80〕〔已改为:新称呼〕〔大肥鱼〕'), '大肥鱼', '真正的署名照常识别')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('loadRelationsAll 支持 personaIds：扫子目录重要记忆（v0.9.4）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rels-'))
+  try {
+    mkdirSync(join(dir, 'fishA'), { recursive: true })
+    writeFileSync(join(dir, '重要记忆.md'), '- **2026-12-01** · 根目录片段 〔重要度 80〕\n', 'utf8')
+    writeFileSync(join(dir, 'fishA', '重要记忆.md'), '- **2026-12-02** · 子目录片段 〔重要度 70〕〔fishA〕\n', 'utf8')
+    const rels = loadRelationsAll(dir, ['fishA'])
+    assert.ok(rels.some((r) => /根目录片段/.test(r.raw)), '根目录照常收')
+    assert.ok(rels.some((r) => /子目录片段/.test(r.raw) && r.file.includes('fishA')), '子目录也收')
+    const onlyRoot = loadRelationsAll(dir)
+    assert.ok(!onlyRoot.some((r) => /子目录片段/.test(r.raw)), '不传 personaIds 不扫子目录（老行为不变）')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('buildStatus convoExported 兼容分工作区导出目录（v0.9.4）', () => {
+  const cfg = makeCfg()
+  try {
+    const today = localDate()
+    const yest = dayShift(today, -1)
+    const ym = yest.slice(0, 7)
+    mkdirSync(join(cfg.memoryDir, '对话记录', 'wsA', ym), { recursive: true })
+    writeFileSync(join(cfg.memoryDir, '对话记录', 'wsA', ym, `${yest}.md`), '# 对话\n', 'utf8')
+    const st = buildStatus({
+      today, tomorrow: dayShift(today, 1), workspace: cfg.workspace, memoryDir: cfg.memoryDir,
+      staleDays: 90, chatDir: join(cfg.memoryDir, '对话记录'),
+    })
+    assert.equal(st.raw.convoExported, true, '分工作区子目录命中')
+  } finally { clean(cfg) }
+})
+
+
+// ── v1.0.0 Commit 2A：整句截窗 + 分级装包 ─────────────────────────────
+test('clipSentenceSafe：句界收口、开头无孤立标点、emoji 代理对安全（v1.0.0）', () => {
+  const long = '第一句话。'.repeat(30) + '核心命中词' + '。最后一句话。'.repeat(30)
+  const out = clipSentenceSafe(long, ['核心命中词'], 120)
+  assert.ok(out.includes('核心命中词'), '命中词保留')
+  assert.ok(!/^…[，,。！？!?；;：:、]/.test(out), '开头没有「…。」残片')
+  assert.ok(/[。！？!?；;\n…]$/.test(out), '结尾在句界或省略号收口')
+  assert.ok(out.isWellFormed(), '代理对安全')
+  // 起点落在标点上：cap 40 → 前留 16；hit=30 → start=14 正好是「。」
+  const punctStart = '甲'.repeat(14) + '。' + '乙'.repeat(15) + '目标' + '丙'.repeat(100)
+  const o2 = clipSentenceSafe(punctStart, ['目标'], 40)
+  assert.ok(o2.includes('目标'), '命中词还在')
+  assert.ok(!/^…[，,。！？!?；;：:、]/.test(o2), '起点跳过孤立标点')
+  // emoji 代理对
+  const emo = '🌊'.repeat(300) + '目标' + '🌊'.repeat(300)
+  const o3 = clipSentenceSafe(emo, ['目标'], 100)
+  assert.ok(o3.isWellFormed(), 'emoji 边界不切出孤立代理对')
+  assert.ok(o3.includes('目标'), 'emoji 文本里命中词保留')
+  // 短文本原样
+  assert.equal(clipSentenceSafe('短文本', ['短'], 100), '短文本')
+})
+
+test('formatResultLines：统一单档整句收口、结果不丢（v1.0.0）', () => {
+  const mk = (i) => ({ file: 'f.md', line: i + 1, text: '句子内容在这里。'.repeat(300), why: ['句子'], score: 1 })
+  const rows = [0, 1, 2, 3, 4].map(mk)
+  const out = formatResultLines(rows, () => 0, { maxChars: 400 })
+  assert.equal(out.length, rows.length, '不丢结果')
+  const bodyOf = (line) => {
+    const m = line.match(/^(?:\d+\. \[[^\]]*\] )([\s\S]*?)（[^（）]*）$/)
+    return m ? m[1] : line
+  }
+  for (const l of out) {
+    const body = bodyOf(l)
+    assert.ok(body.length <= 430, `单档预算 ≈400（got ${body.length}）`)
+    assert.ok(/[。…]$/.test(body.trim()), `正文在句界收口（尾 ${JSON.stringify(body.slice(-3))}）`)
+  }
+})
+
+
+// ── v1.0.0 3B：残差融合 ───────────────────────────────────────────────
+test('residualMerge：强向量高分不被弱词面挤掉 + 稀缺词补强 + 时间衰减（v1.0.0）', () => {
+  // ① 强向量高分：词面最大分是别的块，向量 Top1 是强命中（0.95）——不能被弱词面挤掉
+  const word = [
+    { file: 'a.md', line: 1, text: '弱相关', score: 0.2 },
+    { file: 'a.md', line: 2, text: '词面强命中', score: 5 },
+  ]
+  const vec = [
+    { file: 'b.md', line: 9, text: '强向量命中', score: 0.95 },
+    { file: 'a.md', line: 2, text: '词面强命中', score: 0.4 },
+  ]
+  const out = residualMerge(word, vec, 5)
+  assert.equal(out[0].line, 9, '强向量高分排第一')
+  assert.ok(out[0].from.includes('vec'), 'from 标记保留')
+  // ② 稀缺词面精准补强：词面分最高的块靠 Lnorm=1 的残差补上来，压过纯弱命中
+  assert.ok(out.some((r) => r.line === 2), '词面强命中保留')
+  const idx2 = out.findIndex((r) => r.line === 2)
+  const idx1 = out.findIndex((r) => r.line === 1)
+  assert.ok(idx2 < idx1, '词面强命中排在弱命中前面')
+  // ③ 时间衰减：同分不同日期，旧的被半衰期压下去
+  const w2 = [
+    { file: 'c.md', line: 1, text: '新', score: 1 },
+    { file: 'c.md', line: 2, text: '旧', score: 1 },
+  ]
+  const v2 = [
+    { file: 'c.md', line: 1, text: '新', score: 0.5, date: '2026-12-08' },
+    { file: 'c.md', line: 2, text: '旧', score: 0.5, date: '2026-01-01' },
+  ]
+  const out2 = residualMerge(w2, v2, 5, { halfLifeDays: 30, today: '2026-12-08' })
+  assert.equal(out2[0].line, 1, '新块排前（旧块被衰减）')
+  assert.ok(typeof out2[0]._res === 'number', '内部排序分 _res 存在')
+  // ④ 词面独中（不在 vecResults Top-N 里）也要通过 vecScores 拿到全量余弦
+  const w3 = [{ file: 'd.md', line: 5, text: '词面独中', score: 1 }]
+  const out3 = residualMerge(w3, [], 5, { vecScores: new Map([['d.md:5', 0.9]]) })
+  assert.ok(out3[0]._res > 0.9, `词面独中块取到真实余弦（_res=${out3[0]._res}）`)
+})
+
+
+// ── v1.0.0 终版修复：pruneTail 认 _res ────────────────────────────────
+test('pruneTail 识别 _res：Qwen 残差融合路径的弱尾巴也能剪掉（v1.0.0）', () => {
+  const rows = [0.9, 0.8, 0.7, 0.6, 0.05, 0.5].map((sc, i) => ({
+    file: 'e.md', line: i + 1, text: `t${i}`, score: 0, hits: 0, why: [], _res: sc,
+  }))
+  const pruned = pruneTail(rows, { minKeep: 4 })
+  assert.ok(!pruned.some((r) => r.line === 5), '低 _res 尾巴被剪')
+  assert.equal(pruned.length, 5, '其余保留')
+})
+
+
+// ── v0.9.4 最终收官：P2-03 / P2-01 / P2-02 ──────────────────────────────
+test('cos 错维度/非有限返回 0，residualMerge 喂 NaN/Infinity 不污染排序（v0.9.4）', () => {
+  assert.equal(cos([1, 0], [1]), 0, '错维度返回 0')
+  assert.equal(cos(null, [1]), 0, '空值返回 0')
+  assert.equal(cos([Infinity, 0], [1, 0]), 0, '非有限结果返回 0')
+  assert.equal(cos([1, 0], [0, 1]), 0, '正常正交向量照常算')
+  // residualMerge：vecScores 喂 Infinity / vecResults 喂 NaN，排序分必须有限
+  const word = [{ file: 'a.md', line: 1, text: 'x', score: 1 }]
+  const vec = [{ file: 'a.md', line: 1, text: 'x', score: NaN }]
+  const out = residualMerge(word, vec, 5, { vecScores: new Map([['a.md:1', Infinity]]) })
+  assert.equal(out.length, 1)
+  assert.ok(Number.isFinite(out[0]._res), `NaN/Infinity 不污染排序分（got ${out[0]._res}）`)
+})
+
+test('clipSentenceSafe：识别英文句界，不切断 lib/search.js / v0.9.4（v0.9.4）', () => {
+  assert.ok(isSentEnd('First. Second.', 5), '英文句号+空格算句界')
+  assert.ok(!isSentEnd('lib/search.js', 3), '文件名里的点不算句界')
+  assert.ok(!isSentEnd('v0.9.4', 1), '版本号里的点不算句界')
+  assert.ok(!isSentEnd('3.14', 1), '小数里的点不算句界')
+  const txt = 'First sentence about coffee. Second sentence about tea. Third sentence about water. '.repeat(20)
+  const out = clipSentenceSafe(txt, ['Second'], 120)
+  assert.ok(out.includes('Second'), '命中词保留')
+  assert.ok(/[.。…]$/.test(out.trim()), '以英文句号或省略号收口')
+  // 文件名/版本号不被当句界切断
+  const t2 = 'x'.repeat(100) + ' lib/search.js v0.9.4 3.14 ' + 'y'.repeat(100)
+  const o2 = clipSentenceSafe(t2, ['v0.9.4'], 80)
+  assert.ok(o2.includes('lib/search.js'), '不切断 lib/search.js')
+  assert.ok(o2.includes('v0.9.4'), '不切断 v0.9.4')
+})
+
+test('ensureChunkVectors：纯删除（missing=0）也清理过期向量键（v0.9.4）', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vec-'))
+  try {
+    const cacheFile = join(dir, 'vectors.json')
+    const c = { file: 'a.md', line: 1, text: '当前块内容' }
+    const liveKey = chunkKey(c)
+    const deadKey = 'a.md:9:deadbeef'
+    const vecB64 = Buffer.from(new Float32Array([0.1, 0.2, 0.3, 0.4]).buffer).toString('base64')
+    writeFileSync(cacheFile, JSON.stringify({ model: 'x', items: { [liveKey]: vecB64, [deadKey]: vecB64 } }), 'utf8')
+    const map = await ensureChunkVectors({ chunks: [c] }, cacheFile)
+    assert.ok(map && map.has(liveKey), '当前块向量可用')
+    const after = JSON.parse(readFileSync(cacheFile, 'utf8'))
+    assert.ok(after.items[liveKey], '当前块键保留')
+    assert.ok(!after.items[deadKey], '过期键被清理')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })

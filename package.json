@@ -1,7 +1,7 @@
 {
   "name": "dsh-memory-keeper",
-  "version": "0.9.3",
-  "description": "DeepSeek Harness 轻量化本地长期记忆插件：纯 Markdown 原文库、零额外 Key 混合检索（BM25+bge）、memory_save 结构化写入与改口覆盖、对话分工作区自动导出、多角色隔离与 Web 管理面板",
+  "version": "0.9.4",
+  "description": "DeepSeek Harness 轻量化本地长期记忆插件：纯 Markdown 原文库、零额外 Key 混合检索（BM25F+bge）、memory_save 结构化写入与改口覆盖、对话分工作区自动导出、多角色隔离与 Web 管理面板",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
