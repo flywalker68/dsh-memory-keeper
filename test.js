@@ -11,7 +11,7 @@ import {
   scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
   pruneBackups, parseRelations, parseFacts, scanDueToday, listRelations, loadRelationsAll, extractWho,
 } from './lib/state.js'
-import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, annotateRelativeDates, clipAroundHit, entityStateChain, weekdayOf, demoteSuperseded, pruneTail, residualMerge } from './lib/search.js'
+import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, annotateRelativeDates, clipAroundHit, entityStateChain, weekdayOf, demoteSuperseded, residualMerge } from './lib/search.js'
 import { exportChatDay, copyDirTree, scanWorkspaces } from './lib/export-chat.js'
 import { loadOrBuildSqlite } from './lib/sqlite-index.js'
 import { writeSlot, writeFact, writeImportant } from './lib/write.js'
@@ -1136,25 +1136,6 @@ test('demoteSuperseded 非历史查询后移、历史查询保持原序', () => 
   assert.equal(hist[0].id, 1, '历史查询保持原序')
 })
 
-test('pruneTail 只剪词面弱+向量掉崖的尾巴', () => {
-  const rs = [
-    { id: 1, _rrf: 1.0, _vec: 0.9 },
-    { id: 2, _rrf: 0.9, _vec: 0.88 },
-    { id: 3, _rrf: 0.85, _vec: 0.8 },
-    { id: 4, _rrf: 0.8, _vec: 0.75 },
-    { id: 5, _rrf: 0.2, hits: 1, _vec: 0.3 },
-    { id: 6, _rrf: 0.18, hits: 1, _vec: 0.28 },
-    { id: 7, _rrf: 0.1, hits: 3, _vec: 0.2 },
-    { id: 8, _rrf: 0.09, hits: 1, _vec: 0.75 },
-  ]
-  const out = pruneTail(rs, { v1: 0.8, minRelevance: 0.5 })
-  assert.ok(!out.some((r) => r.id === 5), '弱词面+掉崖剪掉')
-  assert.ok(out.some((r) => r.id === 7), 'hits>=2 强词面不剪')
-  assert.ok(out.some((r) => r.id === 8), '高向量（0.75）不剪')
-  assert.equal(out.filter((r) => r.id <= 4).length, 4, '前 4 条永不剪')
-})
-
-
 test('SQLite 缓存一致性：carry 进 df、perFile 重建', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sqlite-'))
   mkdirSync(join(dir, '日记'), { recursive: true })
@@ -1577,17 +1558,6 @@ test('residualMerge：强向量高分不被弱词面挤掉 + 稀缺词补强 + �
   const w3 = [{ file: 'd.md', line: 5, text: '词面独中', score: 1 }]
   const out3 = residualMerge(w3, [], 5, { vecScores: new Map([['d.md:5', 0.9]]) })
   assert.ok(out3[0]._res > 0.9, `词面独中块取到真实余弦（_res=${out3[0]._res}）`)
-})
-
-
-// ── v1.0.0 终版修复：pruneTail 认 _res ────────────────────────────────
-test('pruneTail 识别 _res：Qwen 残差融合路径的弱尾巴也能剪掉（v1.0.0）', () => {
-  const rows = [0.9, 0.8, 0.7, 0.6, 0.05, 0.5].map((sc, i) => ({
-    file: 'e.md', line: i + 1, text: `t${i}`, score: 0, hits: 0, why: [], _res: sc,
-  }))
-  const pruned = pruneTail(rows, { minKeep: 4 })
-  assert.ok(!pruned.some((r) => r.line === 5), '低 _res 尾巴被剪')
-  assert.equal(pruned.length, 5, '其余保留')
 })
 
 
