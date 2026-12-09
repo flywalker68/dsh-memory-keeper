@@ -17,8 +17,8 @@ import { exportChatDay, copyDirTree, scanWorkspaces } from './lib/export-chat.js
 import { loadOrBuildSqlite } from './lib/sqlite-index.js'
 import { writeSlot, writeFact, writeImportant } from './lib/write.js'
 import { safeSlice, clipSentenceSafe, isSentEnd } from './lib/text.js'
-import { cos, chunkKey, ensureChunkVectors, loadVectorCache } from './lib/embedding.js'
-import { warnOnce, clearWarn, errorCodeOf, errorTypeOf, resetWarn } from './lib/warn.js'
+import { cos, chunkKey, ensureChunkVectors, loadVectorCache, vectorStatus, __setVectorStateForTest } from './lib/embedding.js'
+import { warnOnce, clearWarn, clearWarnPrefix, errorCodeOf, errorTypeOf, resetWarn } from './lib/warn.js'
 import { apply } from './lib/index.js'
 
 const makeCfg = () => {
@@ -1715,20 +1715,20 @@ test('C-1 e2e ③：已处理事实在事实到期/逾期/今天到期全视图�
   } finally { clean(cfg) }
 })
 
-test('C-1 e2e ④：已取代事实（replaces）旧行两处消失、新行按新日期展示', async () => {
+test('C-1 e2e ④：已取代事实（replaces）首扫即消失、新行按新日期展示', async () => {
   const cfg = makeCfg()
   try {
     const today = localDate()
     const a = await makeApplyEnv(cfg)
     await a.save({ kind: 'fact', text: '周三复查', due: today })
-    const before = await a.status()
-    assert.ok(before.includes('周三复查'), '旧事实先展示')
     await a.save({ kind: 'fact', text: '改到明天复查', due: dayShift(today, 1), replaces: '周三复查' })
-    const b = await makeApplyEnv(cfg) // 重启避开状态卡缓存
-    const after = await b.status()
-    assert.ok(!after.includes('周三复查'), '旧行在事实到期消失')
-    assert.ok(!after.includes('### 今天到期'), '旧行在今天到期消失')
-    assert.ok(after.includes('改到明天复查'), '新行按新日期展示')
+    // 首扫（未预消费 _due_reminded.json）：旧行已取代，scanDueToday 必须为 0
+    const dueList = scanDueToday(cfg.memoryDir, today)
+    assert.equal(dueList.length, 0, 'scanDueToday 不返回已取代行')
+    const txt = await a.status()
+    assert.ok(!txt.includes('周三复查'), '旧行消失')
+    assert.ok(!txt.includes('### 今天到期'), '今天到期块不出现')
+    assert.ok(txt.includes('改到明天复查'), '新行按新日期展示')
   } finally { clean(cfg) }
 })
 
@@ -1852,4 +1852,112 @@ test('C-2 /api/state vector 白名单：无 undefined、无 _ 前缀、无路径
     assert.ok(!/api[_-]?key|token|secret/i.test(raw), '无 Key/token 字段')
     assert.ok(!raw.includes('\\\\'), '无目录分隔路径')
   } finally { clean(cfg) }
+})
+
+
+// ── C-3：全角冒号 / WARN 恢复生命周期 / 向量状态生命周期 ──────────────
+test('C-3 scanDueToday 认 ASCII 与全角〔状态:已处理〕', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'done-a-'))
+  try {
+    const today = '2026-12-09'
+    writeFileSync(join(dir, '事实行.md'), [
+      `- **${today}** · ASCII已处理 〔事实:A1〕〔到期:${today}〕〔状态:已处理〕`,
+      `- **${today}** · 全角已处理 〔事实:A2〕〔到期:${today}〕〔状态：已处理〕`,
+      `- **${today}** · 正常事项 〔事实:A3〕〔到期:${today}〕〔状态:现行〕`,
+    ].join('\n') + '\n', 'utf8')
+    const out = scanDueToday(dir, today)
+    assert.equal(out.length, 1, '只留正常那条')
+    assert.ok(out[0].text.includes('正常事项'))
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('C-3 缓存损坏→恢复→再损坏：持续损坏只 1 次，恢复后复报', () => {
+  resetWarn()
+  const dir = mkdtempSync(join(tmpdir(), 'vecrec-'))
+  try {
+    const f = join(dir, 'vectors.json')
+    const logs = []
+    const logger = (lvl, msg) => { if (lvl === 'WARN') logs.push(msg) }
+    writeFileSync(f, '{bad', 'utf8')
+    loadVectorCache(f, logger)
+    loadVectorCache(f, logger)
+    assert.equal(logs.length, 1, '持续损坏只报 1 次')
+    writeFileSync(f, JSON.stringify({ model: 'x', items: {} }), 'utf8')
+    loadVectorCache(f, logger) // 恢复成功 → clearWarnPrefix
+    writeFileSync(f, '{bad2', 'utf8')
+    loadVectorCache(f, logger)
+    assert.equal(logs.length, 2, '恢复后再损坏复报')
+  } finally { rmSync(dir, { recursive: true, force: true }); resetWarn() }
+})
+
+test('C-3 向量状态：失败→恢复→再失败（available/degraded/error 与复报）', async () => {
+  resetWarn()
+  try {
+    // 单元层状态机
+    __setVectorStateForTest({ lastError: 'certificate has expired' })
+    let vs = vectorStatus()
+    assert.equal(vs.available, false, '失败 available=false')
+    assert.equal(vs.error, 'certificate has expired')
+    __setVectorStateForTest({ lastError: null })
+    vs = vectorStatus()
+    assert.equal(vs.available, true, '恢复 available=true')
+    assert.equal(vs.error, null, '恢复 error=null')
+    // /api/state 透出（失败态 → 恢复态）
+    const cfg = makeCfg()
+    try {
+      __setVectorStateForTest({ lastError: 'EACCES: permission denied' })
+      const handlers = []
+      const sctx = {
+        effect: (fn) => { const d = fn(); return () => { try { d && d() } catch { /* ignore */ } } },
+        systemPrompt: { section: (def) => () => {}, context: () => () => {}, getContextOrder: () => 100 },
+      }
+      const wctx = { effect: (fn) => { const d = fn(); return () => { try { d && d() } catch { /* ignore */ } } }, webServer: { register: (route) => { handlers.push(route); return () => {} } } }
+      const ctx = {
+        on: () => () => {},
+        effect: (fn) => { const d = fn(); return () => { try { d && d() } catch { /* ignore */ } } },
+        inject: (deps, cb) => {
+          if (deps.includes('systemPrompt')) cb(sctx)
+          else if (deps.includes('webServer')) cb(wctx)
+        },
+        tools: { register: () => {} },
+        workingDirectory: { get: () => '' },
+        logger: { info: () => {}, warn: () => {} },
+      }
+      await apply(ctx, { workspace: cfg.workspace, memoryDir: cfg.memoryDir, autoExportChat: false, chatExportDir: join(cfg.memoryDir, '对话记录') })
+      const h = handlers.find((x) => x.path === '/memory-keeper/api/state')
+      const call = () => {
+        let body = ''
+        h.handler({ method: 'GET', url: '/memory-keeper/api/state' }, { writeHead: () => {}, end: (s) => { body = s } })
+        return JSON.parse(body)
+      }
+      const j1 = call()
+      assert.equal(j1.vector.available, false, '失败态 available=false')
+      assert.equal(j1.vector.degraded, true, 'degraded=true')
+      assert.equal(j1.vector.errorType, 'permission', 'errorType 归类为 permission')
+      assert.ok(j1.vector.errorCode, 'errorCode 非空')
+      __setVectorStateForTest({ lastError: null })
+      const j2 = call()
+      assert.equal(j2.vector.available, true, '恢复 available=true')
+      assert.equal(j2.vector.degraded, false, 'degraded=false')
+      assert.equal(j2.vector.errorType, 'none')
+      assert.equal(j2.vector.errorCode, '')
+    } finally { clean(cfg) }
+    // 复报：恢复后 clearWarnPrefix，再失败能再报
+    const logs = []
+    const logger = (lvl, msg) => { if (lvl === 'WARN') logs.push(msg) }
+    __setVectorStateForTest({ lastError: 'boom' })
+    const vs2 = vectorStatus()
+    const code = vs2.error ? errorCodeOf(vs2.error) : 'UNUSED'
+    const sig = `vector-degraded|memory_search|${code}`
+    warnOnce(sig, { operation: 'vector-degraded', file: 'memory_search', errorType: 'degraded', errorCode: code }, logger)
+    assert.equal(logs.length, 1, '首次失败告警')
+    warnOnce(sig, { operation: 'vector-degraded', file: 'memory_search', errorType: 'degraded', errorCode: code }, logger)
+    assert.equal(logs.length, 1, '持续失败去重')
+    clearWarnPrefix('vector-degraded|')
+    warnOnce(sig, { operation: 'vector-degraded', file: 'memory_search', errorType: 'degraded', errorCode: code }, logger)
+    assert.equal(logs.length, 2, '恢复后再次失败复报')
+  } finally {
+    __setVectorStateForTest({ lastError: null })
+    resetWarn()
+  }
 })
