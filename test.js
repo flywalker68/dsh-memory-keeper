@@ -10,14 +10,15 @@ import { join } from 'node:path'
 import {
   localDate, dayShift, scanDiaries, dirSizeKb, parseSchedule,
   scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
-  pruneBackups, parseRelations, parseFacts, scanDueToday, listRelations, loadRelationsAll, extractWho,
+  pruneBackups, parseRelations, parseFacts, scanDueToday, listRelations, loadRelationsAll, extractWho, markNotified,
 } from './lib/state.js'
 import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, entityOfChunk, dateFetch, markTopicFreshness, annotateRelativeDates, clipAroundHit, weekdayOf, demoteSuperseded, residualMerge } from './lib/search.js'
 import { exportChatDay, copyDirTree, scanWorkspaces } from './lib/export-chat.js'
 import { loadOrBuildSqlite } from './lib/sqlite-index.js'
 import { writeSlot, writeFact, writeImportant } from './lib/write.js'
 import { safeSlice, clipSentenceSafe, isSentEnd } from './lib/text.js'
-import { cos, chunkKey, ensureChunkVectors } from './lib/embedding.js'
+import { cos, chunkKey, ensureChunkVectors, loadVectorCache } from './lib/embedding.js'
+import { warnOnce, clearWarn, errorCodeOf, errorTypeOf, resetWarn } from './lib/warn.js'
 import { apply } from './lib/index.js'
 
 const makeCfg = () => {
@@ -1757,4 +1758,98 @@ test('C-1 e2e ⑥：时区与跨年边界（localDate/dayShift/parseFacts days�
     assert.equal(facts.length, 1)
     assert.equal(facts[0].days, 2, '跨年 days = 2')
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+
+// ── C-2：WARN 去重与安全透出 ─────────────────────────────────────────
+test('C-2 markNotified 返回 boolean：正常 true、写盘失败 false', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mark-'))
+  try {
+    assert.equal(markNotified(dir, ['F1'], '2026-12-09'), true, '正常写盘返回 true')
+    const bad = join(dir, 'no-such-dir', 'sub')
+    assert.equal(markNotified(bad, ['F1'], '2026-12-09'), false, '目录不存在写失败返回 false')
+    assert.equal(markNotified(dir, [], '2026-12-09'), true, '空 ids 返回 true')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('C-2 损坏向量缓存触发 WARN（文件存在但解析失败）且去重', () => {
+  resetWarn()
+  const dir = mkdtempSync(join(tmpdir(), 'veccorrupt-'))
+  try {
+    const f = join(dir, 'vectors.json')
+    writeFileSync(f, '{bad json', 'utf8')
+    const logs = []
+    const logger = (lvl, msg) => logs.push({ lvl, msg })
+    loadVectorCache(f, logger)
+    assert.equal(logs.length, 1, '损坏触发一次 WARN')
+    assert.equal(logs[0].lvl, 'WARN')
+    assert.ok(logs[0].msg.includes('vec-read'), 'WARN 带 operation')
+    assert.ok(logs[0].msg.includes('vectors.json'), 'WARN 带文件基名')
+    assert.ok(!logs[0].msg.includes(dir), 'WARN 不含完整路径')
+    loadVectorCache(f, logger)
+    assert.equal(logs.length, 1, '同签名去重不刷屏')
+  } finally { rmSync(dir, { recursive: true, force: true }); resetWarn() }
+})
+
+test('C-2 warnOnce 同签名只告警一次，恢复后 clearWarn 可复报', () => {
+  resetWarn()
+  const logs = []
+  const logger = (lvl, msg) => { if (lvl === 'WARN') logs.push(msg) }
+  const p1 = { operation: 'op', file: 'file', errorType: 'x', errorCode: 'E1' }
+  assert.equal(warnOnce('op|file|E1', p1, logger), true, '首次告警')
+  assert.equal(warnOnce('op|file|E1', p1, logger), false, '同签名第二次不告警')
+  assert.equal(logs.length, 1, '只记一条')
+  warnOnce('op|file|E2', { ...p1, errorCode: 'E2' }, logger)
+  assert.equal(logs.length, 2, '不同签名各报一次')
+  clearWarn('op|file|E1')
+  warnOnce('op|file|E1', p1, logger)
+  assert.equal(logs.length, 3, '清除后可复报')
+  // 结构化字段与 errorType/errorCode 提取
+  assert.equal(errorCodeOf({ code: 'ENOENT' }), 'ENOENT')
+  assert.equal(errorCodeOf({ message: 'SQLITE_CANTOPEN: unable' }), 'SQLITE')
+  assert.equal(errorTypeOf({ message: 'EACCES: permission denied' }), 'permission')
+  resetWarn()
+})
+
+test('C-2 /api/state vector 白名单：无 undefined、无 _ 前缀、无路径/Key', async () => {
+  const cfg = makeCfg()
+  try {
+    const sections = []
+    const tools = []
+    const handlers = []
+    const sctx = {
+      effect: (fn) => { const d = fn(); return () => { try { d && d() } catch { /* ignore */ } } },
+      systemPrompt: { section: (def) => { sections.push(def); return () => {} }, context: () => () => {}, getContextOrder: () => 100 },
+    }
+    const wctx = { effect: (fn) => { const d = fn(); return () => { try { d && d() } catch { /* ignore */ } } }, webServer: { register: (route) => { handlers.push(route); return () => {} } } }
+    const ctx = {
+      on: () => () => {},
+      effect: (fn) => { const d = fn(); return () => { try { d && d() } catch { /* ignore */ } } },
+      inject: (deps, cb) => {
+        if (deps.includes('systemPrompt')) cb(sctx)
+        else if (deps.includes('webServer')) cb(wctx)
+      },
+      tools: { register: (t) => { tools.push(t) } },
+      workingDirectory: { get: () => '' },
+      logger: { info: () => {}, warn: () => {} },
+    }
+    await apply(ctx, { workspace: cfg.workspace, memoryDir: cfg.memoryDir, autoExportChat: false, chatExportDir: join(cfg.memoryDir, '对话记录') })
+    const h = handlers.find((x) => x.path === '/memory-keeper/api/state')
+    assert.ok(h, 'api/state 已注册')
+    let body = ''
+    const res = { writeHead: () => {}, end: (s) => { body = s } }
+    h.handler({ method: 'GET', url: '/memory-keeper/api/state' }, res)
+    const j = JSON.parse(body)
+    assert.ok(j.ok, '返回 ok')
+    assert.ok(j.vector && typeof j.vector === 'object', '含 vector 对象')
+    const allowed = new Set(['enabled', 'available', 'degraded', 'errorType', 'errorCode'])
+    for (const k of Object.keys(j.vector)) assert.ok(allowed.has(k), `白名单外字段: ${k}`)
+    for (const [k, v] of Object.entries(j.vector)) {
+      assert.ok(v !== undefined, `${k} 不为 undefined`)
+      if (typeof v === 'string') assert.ok(!v.includes(cfg.memoryDir) && !/^[A-Za-z]:\\/.test(v), `${k} 不含路径`)
+    }
+    const raw = JSON.stringify(j.vector)
+    assert.ok(!/api[_-]?key|token|secret/i.test(raw), '无 Key/token 字段')
+    assert.ok(!raw.includes('\\\\'), '无目录分隔路径')
+  } finally { clean(cfg) }
 })
