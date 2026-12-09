@@ -1628,3 +1628,133 @@ test('ONLY_DATE 目标态：dateFetch 精确直达 + 一跳 dateBoost 完好、�
     assert.ok(!Object.values(r).some((v) => v === undefined), '无 undefined 值')
   }
 })
+
+
+// ── C-1：due_day 端到端工具流回归（apply 真实工具 + status section）──────
+const makeApplyEnv = async (cfg, extra = {}) => {
+  const sections = []
+  const tools = []
+  const sctx = {
+    effect: (fn) => { const d = fn(); return () => { try { d && d() } catch { /* ignore */ } } },
+    systemPrompt: { section: (def) => { sections.push(def); return () => {} }, context: () => () => {}, getContextOrder: () => 100 },
+  }
+  const wctx = { effect: () => () => {}, webServer: { register: () => () => {} } }
+  const ctx = {
+    on: () => () => {},
+    effect: (fn) => { const d = fn(); return () => { try { d && d() } catch { /* ignore */ } } },
+    inject: (deps, cb) => {
+      if (deps.includes('systemPrompt')) cb(sctx)
+      else if (deps.includes('webServer')) cb(wctx)
+    },
+    tools: { register: (t) => { tools.push(t) } },
+    workingDirectory: { get: () => '' },
+    logger: { info: () => {}, warn: () => {} },
+  }
+  await apply(ctx, { workspace: cfg.workspace, memoryDir: cfg.memoryDir, autoExportChat: false, chatExportDir: join(cfg.memoryDir, '对话记录'), ...extra })
+  const tool = (name) => tools.find((t) => t.name === name)
+  const statusSec = sections.find((sec) => sec.name === 'memory-keeper:status')
+  return {
+    save: (args) => tool('memory_save').execute(args),
+    status: () => statusSec.text({}),
+  }
+}
+
+test('C-1 e2e ①：到期当天 fact+slot 双路径展示，重启后去重不刷屏', async () => {
+  const cfg = makeCfg()
+  try {
+    const today = localDate()
+    const a = await makeApplyEnv(cfg)
+    await a.save({ kind: 'fact', text: '今天去医院复查', due: today })
+    await a.save({ kind: 'slot', key: '交房租', subkind: '到期', due: today, text: '今天交房租' })
+    const txt1 = await a.status()
+    assert.ok(txt1.includes('今天去医院复查'), 'fact 进事实到期')
+    assert.ok(txt1.includes('### 今天到期'), '有今天到期块')
+    assert.ok(txt1.includes('今天交房租'), 'slot 进今天到期')
+    // 模拟重启：同目录重新 apply
+    const b = await makeApplyEnv(cfg)
+    const txt2 = await b.status()
+    assert.ok(!txt2.includes('### 今天到期'), '重启后今天到期不再出现（_due_reminded 去重）')
+    assert.ok(!txt2.includes('今天去医院复查'), 'fact 已提醒过不再重复（_reminders 去重）')
+    // 落盘文件存在
+    assert.ok(existsSync(join(cfg.memoryDir, '_due_reminded.json')), '_due_reminded.json 已写')
+    assert.ok(existsSync(join(cfg.memoryDir, '_reminders.json')), '_reminders.json 已写')
+  } finally { clean(cfg) }
+})
+
+test('C-1 e2e ②：提前提醒（+1~7 天）与约略日期进待确认，>7 天不弹', async () => {
+  const cfg = makeCfg()
+  try {
+    const today = localDate()
+    const a = await makeApplyEnv(cfg)
+    await a.save({ kind: 'fact', text: '明天开会', due: dayShift(today, 1) })
+    await a.save({ kind: 'fact', text: '五天后体检', due: dayShift(today, 5) })
+    await a.save({ kind: 'fact', text: '九天后出游', due: dayShift(today, 9) })
+    await a.save({ kind: 'fact', text: '大概后天交材料', due: dayShift(today, 2), precision: '约略' })
+    const txt = await a.status()
+    assert.ok(txt.includes('明天开会'), '+1 天进事实到期')
+    assert.ok(txt.includes('五天后体检'), '+5 天进事实到期')
+    assert.ok(!txt.includes('九天后出游'), '>7 天不提前弹')
+    assert.ok(txt.includes('事实待确认') && txt.includes('大概后天交材料'), '约略进事实待确认')
+  } finally { clean(cfg) }
+})
+
+test('C-1 e2e ③：已处理事实在事实到期/逾期/今天到期全视图不再提醒', async () => {
+  const cfg = makeCfg()
+  try {
+    const today = localDate()
+    writeFileSync(join(cfg.memoryDir, '事实行.md'), [
+      `- **${today}** · 今天复查 〔事实:F1〕〔到期:${today}〕〔状态:已处理〕`,
+      `- **${dayShift(today, -1)}** · 昨天的事 〔事实:F2〕〔到期:${dayShift(today, -1)}〕〔状态:已处理〕`,
+    ].join('\n') + '\n', 'utf8')
+    const a = await makeApplyEnv(cfg)
+    const txt = await a.status()
+    assert.ok(!txt.includes('今天复查'), '事实到期不再显示已处理')
+    assert.ok(!txt.includes('昨天的事'), '事实逾期不再显示已处理')
+    assert.ok(!txt.includes('### 今天到期'), '今天到期不再显示已处理')
+  } finally { clean(cfg) }
+})
+
+test('C-1 e2e ④：已取代事实（replaces）旧行两处消失、新行按新日期展示', async () => {
+  const cfg = makeCfg()
+  try {
+    const today = localDate()
+    const a = await makeApplyEnv(cfg)
+    await a.save({ kind: 'fact', text: '周三复查', due: today })
+    const before = await a.status()
+    assert.ok(before.includes('周三复查'), '旧事实先展示')
+    await a.save({ kind: 'fact', text: '改到明天复查', due: dayShift(today, 1), replaces: '周三复查' })
+    const b = await makeApplyEnv(cfg) // 重启避开状态卡缓存
+    const after = await b.status()
+    assert.ok(!after.includes('周三复查'), '旧行在事实到期消失')
+    assert.ok(!after.includes('### 今天到期'), '旧行在今天到期消失')
+    assert.ok(after.includes('改到明天复查'), '新行按新日期展示')
+  } finally { clean(cfg) }
+})
+
+test('C-1 e2e ⑤：逾期 fact 保留在事实逾期；过期 slot 退场（当天保留）', async () => {
+  const cfg = makeCfg()
+  try {
+    const today = localDate()
+    const a = await makeApplyEnv(cfg)
+    await a.save({ kind: 'fact', text: '过期复查', due: dayShift(today, -2) })
+    await a.save({ kind: 'slot', key: '旧交办', subkind: '到期', due: dayShift(today, -1), text: '旧交办' })
+    await a.save({ kind: 'slot', key: '今天办', subkind: '到期', due: today, text: '今天办' })
+    const txt = await a.status()
+    assert.ok(txt.includes('事实逾期') && txt.includes('过期复查'), '逾期 fact 保留')
+    assert.ok(!txt.includes('旧交办'), '过期 slot 退场')
+    assert.ok(txt.includes('今天办'), '当天 slot 仍保留')
+  } finally { clean(cfg) }
+})
+
+test('C-1 e2e ⑥：时区与跨年边界（localDate/dayShift/parseFacts days）', () => {
+  assert.match(localDate(), /^\d{4}-\d{2}-\d{2}$/)
+  assert.equal(dayShift('2026-12-31', 1), '2027-01-01', '跨年 +1 天')
+  assert.equal(dayShift('2027-01-01', -1), '2026-12-31', '跨年 -1 天')
+  const dir = mkdtempSync(join(tmpdir(), 'cross-'))
+  try {
+    writeFileSync(join(dir, '事实行.md'), '- **2026-12-20** · 跨年复查 〔事实:F9〕〔到期:2027-01-02〕\n', 'utf8')
+    const facts = parseFacts(dir, '2026-12-31')
+    assert.equal(facts.length, 1)
+    assert.equal(facts[0].days, 2, '跨年 days = 2')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
