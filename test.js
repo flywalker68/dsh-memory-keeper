@@ -12,7 +12,7 @@ import {
   scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
   pruneBackups, parseRelations, parseFacts, scanDueToday, listRelations, loadRelationsAll, extractWho,
 } from './lib/state.js'
-import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, dateFetch, markTopicFreshness, annotateRelativeDates, clipAroundHit, weekdayOf, demoteSuperseded, residualMerge } from './lib/search.js'
+import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, entityOfChunk, dateFetch, markTopicFreshness, annotateRelativeDates, clipAroundHit, weekdayOf, demoteSuperseded, residualMerge } from './lib/search.js'
 import { exportChatDay, copyDirTree, scanWorkspaces } from './lib/export-chat.js'
 import { loadOrBuildSqlite } from './lib/sqlite-index.js'
 import { writeSlot, writeFact, writeImportant } from './lib/write.js'
@@ -884,21 +884,6 @@ test('rrfMerge 时间衰减（recencyHalfLife）', () => {
   assert.equal(r.length, 2)
 })
 
-test('secondHop 按需补新块（稀有词 + 时间后向跳）', () => {
-  const chunks = [
-    { file: 'a.md', line: 1, text: '主人说搬家前的旧地址是人民路 88 号', date: '2026-10-01' },
-    { file: 'b.md', line: 2, text: '后来改口：人民路那边的地址不用了，新地址是建设路 12 号', date: '2026-11-01' },
-    { file: 'c.md', line: 3, text: '今天天气不错，随便记一条', date: '2026-11-02' },
-  ]
-  const df = {}
-  for (const c of chunks) for (const g of grams(c.text).keys()) df[g] = (df[g] || 0) + 1
-  const index = { chunks, df }
-  const first = [{ file: 'a.md', line: 1, text: chunks[0].text, date: '2026-10-01' }]
-  const hop = secondHop(index, first, { maxAdd: 2 })
-  assert.ok(hop.length >= 1, '应有二跳结果')
-  assert.ok(hop.some((x) => x.file === 'b.md'), '应补到更晚的改口记录')
-})
-
 test('entityOfChunk 只收高辨识度实体', () => {
   const t1 = entityOfChunk('主人指定自称"人家" 〔钩子：搬家、人民路、汤团〕')
   assert.ok(t1.includes('搬家') && t1.includes('人民路') && t1.includes('汤团'))
@@ -1615,4 +1600,31 @@ test('旧 SQLite 库 meta 残留 entities 键：加载不报错（Phase 1）', (
     assert.ok(b && b.index && Array.isArray(b.index.chunks), '残留 entities 键不影响加载')
     assert.ok(!b.index.entities, '不再返回 entities 索引')
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+
+// ── Phase 1 Commit 4：ONLY_DATE 目标态回归 ────────────────────────────
+test('ONLY_DATE 目标态：dateFetch 精确直达 + 一跳 dateBoost 完好、无 _ 前缀/undefined（Phase 1）', () => {
+  const chunks = [
+    { file: '日记.md', line: 1, text: '2026-12-01 今天修好了灯', date: '2026-12-01' },
+    { file: '重要记忆.md', line: 2, text: '2026-12-03 复查约在周四', date: '2026-12-03' },
+    { file: '其他.md', line: 3, text: '2026-12-05 买菜', date: '2026-12-05' },
+  ]
+  const byDate = { '2026-12-01': [0], '2026-12-03': [1], '2026-12-05': [2] }
+  const index = { chunks, byDate }
+  // ① dateFetch 精确直达
+  const got = dateFetch(index, '2026-12-03', '复查', { max: 2 })
+  assert.equal(got.length, 1)
+  assert.equal(got[0].line, 2, '精确命中那一天的块')
+  // ② 一跳 dateBoost：查询带日期时，同日期块排序提前
+  const df = {}
+  for (const c of chunks) for (const g of grams(c.text).keys()) df[g] = (df[g] || 0) + 1
+  const boosted = searchMemory({ chunks, df }, '2026-12-03 复查', 5, { boostDate: '2026-12-03', dateBoost: 0.1 })
+  assert.ok(boosted.length >= 1)
+  assert.equal(boosted[0].line, 2, 'dateBoost 命中同日期块排前')
+  // ③ 返回结构干净：无 _ 前缀内部键、无 undefined 值
+  for (const r of [...got, ...boosted]) {
+    assert.ok(!Object.keys(r).some((k) => k.startsWith('_')), '无 _ 前缀内部键')
+    assert.ok(!Object.values(r).some((v) => v === undefined), '无 undefined 值')
+  }
 })
