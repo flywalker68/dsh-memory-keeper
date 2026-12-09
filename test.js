@@ -11,7 +11,7 @@ import {
   scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
   pruneBackups, parseRelations, parseFacts, scanDueToday, listRelations, loadRelationsAll, extractWho,
 } from './lib/state.js'
-import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, annotateRelativeDates, clipAroundHit, entityStateChain, weekdayOf, demoteSuperseded, residualMerge } from './lib/search.js'
+import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, annotateRelativeDates, clipAroundHit, weekdayOf, demoteSuperseded, residualMerge } from './lib/search.js'
 import { exportChatDay, copyDirTree, scanWorkspaces } from './lib/export-chat.js'
 import { loadOrBuildSqlite } from './lib/sqlite-index.js'
 import { writeSlot, writeFact, writeImportant } from './lib/write.js'
@@ -1070,18 +1070,6 @@ test('readChatDay 支持显式对话记录根目录', () => {
   assert.ok(hit.length >= 1, '按显式根目录读到')
   const miss = readChatDay(ws, '2026-12-04')
   assert.equal(miss.length, 0, '默认根目录（workspace/对话记录）没有')
-})
-
-test('entityStateChain 只补「其后含变更词的最晚一条」（治改口题）', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'sc-'))
-  writeFileSync(join(dir, 'a.md'), '- **2026-12-01** · 周六要搬家，搬家公司约了上午\n- **2026-12-03** · 搬家推迟到下周日了，搬家公司在改期\n- **2026-12-04** · 今天天气不错出去走走\n', 'utf8')
-  const index = buildIndex([dir])
-  const hit = searchMemory(index, '搬家', 5, {})
-  assert.ok(hit.length >= 1, '一跳能搜到')
-  const add = entityStateChain(index, '搬家改到哪天', hit, { maxAdd: 2 })
-  assert.ok(add.length >= 1, '补到改口行')
-  assert.ok(add[0].text.includes('推迟'), '补的是含变更词的那条')
-  assert.ok(!add[0].text.includes('周六要搬家'), '不补旧记录（已命中）')
 })
 
 test('exportChatDay 导出指定日对话（幂等）', () => {

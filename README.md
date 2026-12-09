@@ -412,7 +412,6 @@ node scripts/import-history.mjs ./histories ./memory
 | `entityEnabled` | `true` | 实体召回：**问「最近/近况/现在」**时才补实体最新块 |
 | `dateIndexEnabled` | `true` | 日期直达：query 带日期时直接取那天的块（独立小配额） |
 | `lifecycleEnabled` | `true` | 生命周期标注：同主题且**较新条目含变更词**时成对标〔旧记录·后续有更新〕/〔最新状态〕（只标注不删；无变更词不误标） |
-| `stateChain` | `true` | 改口补捞：一跳命中后对 query 最稀有词只补「其后含变更词的最晚一条」（治「之前说 X 后来改成 Y」，纯本地零成本） |
 | `personas` | `[]` | 多鱼路由：`[{id, workspace}]`；留空 = 单鱼模式（根目录共享）；填了按会话工作区自动匹配——人设读 `记忆库/<id>/`（根兜底）、对话记录读 `对话记录/<工作区名>/` |
 | `autoExportChat` | `true` | 每日对话自动导出（每天第一次构建状态卡时补昨天的对话记录，幂等/失败静默/只导一天） |
 | `exportWorkspaces` | `[]` | 自动导出的工作区筛选（空 = 导出所有工作区） |
