@@ -2,6 +2,7 @@
 // 跑法：node test.js
 
 import { test } from 'node:test'
+import { DatabaseSync } from 'node:sqlite'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, utimesSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -11,7 +12,7 @@ import {
   scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
   pruneBackups, parseRelations, parseFacts, scanDueToday, listRelations, loadRelationsAll, extractWho,
 } from './lib/state.js'
-import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, entityFetch, dateFetch, markTopicFreshness, annotateRelativeDates, clipAroundHit, weekdayOf, demoteSuperseded, residualMerge } from './lib/search.js'
+import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, secondHop, entityOfChunk, dateFetch, markTopicFreshness, annotateRelativeDates, clipAroundHit, weekdayOf, demoteSuperseded, residualMerge } from './lib/search.js'
 import { exportChatDay, copyDirTree, scanWorkspaces } from './lib/export-chat.js'
 import { loadOrBuildSqlite } from './lib/sqlite-index.js'
 import { writeSlot, writeFact, writeImportant } from './lib/write.js'
@@ -907,18 +908,6 @@ test('entityOfChunk 只收高辨识度实体', () => {
   assert.ok(!t2.includes('今天'))
 })
 
-test('entityFetch 按实体名召回，最新优先', () => {
-  const chunks = [
-    { file: 'a.md', line: 1, text: '老贺的木刻画册一直没寄 〔钩子：老贺、木刻画册〕', date: '2026-10-01' },
-    { file: 'b.md', line: 2, text: '老贺后来把画册要回去了', date: '2026-11-01' },
-  ]
-  const index = { chunks, entities: { '老贺': [0, 1] } }
-  const got = entityFetch(index, '老贺的画册呢', { max: 2 })
-  assert.equal(got.length, 2)
-  assert.equal(got[0].line, 2, '日期更新的那条排前面')
-  assert.equal(entityFetch(index, '今天天气', { max: 2 }).length, 0, '没命中实体就不召回')
-})
-
 test('dateFetch 按日期直达，记忆优先于日记', () => {
   const chunks = [
     { file: '日记.md', line: 1, text: '今天天气不错', date: '2026-11-08', source: 'diary' },
@@ -1593,5 +1582,37 @@ test('ensureChunkVectors：纯删除（missing=0）也清理过期向量键（v0
     const after = JSON.parse(readFileSync(cacheFile, 'utf8'))
     assert.ok(after.items[liveKey], '当前块键保留')
     assert.ok(!after.items[deadKey], '过期键被清理')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+
+// ── Phase 1 Commit 3：entity 索引退役后的回归 ─────────────────────────
+test('BM25F anchor 仍经 entityOfChunk 正常加权（Phase 1）', () => {
+  const chunks = [
+    { file: 'f', line: 0, text: '〔钩子：老贺、木刻画册〕我们聊了很久，没提具体东西' + 'x'.repeat(120), date: '2026-12-01' },
+    { file: 'f', line: 1, text: '今天随便聊聊，天气不错' + 'x'.repeat(120), date: '2026-12-01' },
+  ]
+  const df = {}
+  for (const c of chunks) for (const g of grams(c.text).keys()) df[g] = (df[g] || 0) + 1
+  // query 只出现在〔钩子〕里 → body 被剥掉，只能靠 anchor（entityOfChunk）命中
+  const r = searchMemory({ chunks, df }, '老贺', 5, {})
+  assert.ok(r.length >= 1 && r[0].line === 0, 'anchor 实体命中排前')
+})
+
+test('旧 SQLite 库 meta 残留 entities 键：加载不报错（Phase 1）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sqlite-ent-'))
+  try {
+    mkdirSync(join(dir, '日记'), { recursive: true })
+    writeFileSync(join(dir, '日记', '2026-12-01.md'), '# 日记\n\n今天记一条测试内容\n', 'utf8')
+    const db = join(dir, 'index.db')
+    const a = loadOrBuildSqlite([dir, join(dir, '日记')], db, 2)
+    assert.ok(a && a.index && Array.isArray(a.index.chunks), '首次建库正常')
+    // 模拟旧版本残留的 meta entities 键
+    const dbh = new DatabaseSync(db)
+    dbh.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('entities', JSON.stringify({ '旧实体': [0] }))
+    dbh.close()
+    const b = loadOrBuildSqlite([dir, join(dir, '日记')], db, 2)
+    assert.ok(b && b.index && Array.isArray(b.index.chunks), '残留 entities 键不影响加载')
+    assert.ok(!b.index.entities, '不再返回 entities 索引')
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })

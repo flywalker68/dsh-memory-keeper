@@ -409,7 +409,6 @@ node scripts/import-history.mjs ./histories ./memory
 | `recencyHalfLife` | `0` | RRF 时间衰减半衰期（天）。`0` = 关；开 `30` 让旧块降权、底线 0.3 |
 | `idfCoverageAlpha` | `0.3` | RRF 融合的 IDF 覆盖加权（乘性 `rrf×(1+α·cov)`，防稀有词覆盖不足的块顶掉精确命中）。`0` = 关 |
 | `twoHopEnabled` | `true` | 按需二跳：指代/未定状态/低置信时，用一跳 Top-2 的稀有词补 1~2 条（独立小配额） |
-| `entityEnabled` | `true` | 实体召回：**问「最近/近况/现在」**时才补实体最新块 |
 | `dateIndexEnabled` | `true` | 日期直达：query 带日期时直接取那天的块（独立小配额） |
 | `lifecycleEnabled` | `true` | 生命周期标注：同主题且**较新条目含变更词**时成对标〔旧记录·后续有更新〕/〔最新状态〕（只标注不删；无变更词不误标） |
 | `personas` | `[]` | 多鱼路由：`[{id, workspace}]`；留空 = 单鱼模式（根目录共享）；填了按会话工作区自动匹配——人设读 `记忆库/<id>/`（根兜底）、对话记录读 `对话记录/<工作区名>/` |
