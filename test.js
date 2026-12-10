@@ -12,7 +12,7 @@ import {
   scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
   pruneBackups, parseRelations, parseFacts, scanDueToday, listRelations, loadRelationsAll, extractWho, markNotified, hasActionParen,
 } from './lib/state.js'
-import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, entityOfChunk, dateFetch, markTopicFreshness, annotateRelativeDates, clipAroundHit, weekdayOf, demoteSuperseded, residualMerge } from './lib/search.js'
+import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, entityOfChunk, dateFetch, markTopicFreshness, annotateRelativeDates, clipAroundHit, weekdayOf, demoteSuperseded, residualMerge, sectionOf, whoOf } from './lib/search.js'
 import { exportChatDay, copyDirTree, scanWorkspaces } from './lib/export-chat.js'
 import { loadOrBuildSqlite } from './lib/sqlite-index.js'
 import { writeSlot, writeFact, writeImportant } from './lib/write.js'
@@ -1975,4 +1975,79 @@ test('hasActionParen：技术括号不误报，动作括号与混合文本命中
   assert.equal(hasActionParen('（尾巴一甩）'), true)
   // 混合：技术 + 动作 → true（只要一个命中）
   assert.equal(hasActionParen('净减（净减 72）之后（尾巴一甩）'), true)
+})
+
+
+// ── 检索归属标注：日记按节名、对话记录按工作区 ──────────────────────
+test('sectionOf/whoOf：日记按 ## 节名、对话记录按工作区 slug（v0.9.4）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'who-'))
+  try {
+    const f = join(dir, '2026-12-09.md')
+    writeFileSync(f, '# 2026-12-09\n\n## 大肥鱼\n\n大肥鱼写的第一段。\n\n## 小肥鱼\n\n小肥鱼写的一段。\n', 'utf8')
+    assert.equal(sectionOf(f, 5), '大肥鱼', '大肥鱼节')
+    assert.equal(sectionOf(f, 9), '小肥鱼', '小肥鱼节')
+    assert.equal(sectionOf(f, 1), null, '节标题前不算归属')
+    // whoOf：日记节名（只认 names）
+    assert.equal(whoOf({ file: f, line: 5 }, { names: ['大肥鱼', '小肥鱼'] }), '大肥鱼')
+    assert.equal(whoOf({ file: f, line: 5 }, { names: ['小肥鱼'] }), null, 'names 之外不标')
+    assert.equal(whoOf({ file: f, line: 5 }, { names: [] }), null, '无名单不标普通 ## 标题')
+    // 对话记录按工作区 slug
+    const chatFile = 'E:\\对话记录\\qq-chats\\2026-12\\2026-12-09.md'
+    assert.equal(whoOf({ file: chatFile, line: 1 }, { chatWho: { 'qq-chats': '小肥鱼' } }), '小肥鱼')
+    assert.equal(whoOf({ file: chatFile, line: 1 }, { chatWho: {} }), null, '未知工作区不标')
+    assert.equal(whoOf({ file: 'E:\\对话记录\\QQ-Chats\\2026-12\\x.md', line: 1 }, { chatWho: { 'qq-chats': '小肥鱼' } }), '小肥鱼', '大写目录名匹配小写 slug')
+    // formatResultLines 渲染归属
+    const lines = formatResultLines([{ file: f, line: 5, text: '大肥鱼写的第一段。', why: ['第一段'], score: 1 }], () => 0, { names: ['大肥鱼', '小肥鱼'] })
+    assert.ok(lines[0].includes('〔大肥鱼〕'), '渲染带〔大肥鱼〕标记')
+    // 文件追加新节后 sectionOf 立刻识别（缓存键带 mtime|size 指纹）
+    writeFileSync(f, '# 2026-12-09\n\n## 大肥鱼\n\n大肥鱼写的第一段。\n\n## 小肥鱼\n\n小肥鱼写的一段。\n\n## 新节\n\n新内容。\n', 'utf8')
+    assert.equal(sectionOf(f, 12), '新节', '追加后立刻识别新节（无脏缓存）')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+
+test('检索归属集成：personas 循环 + memory_search 的 who 字段与 JSON 契约（v0.9.4）', async () => {
+  const cfg = makeCfg()
+  try {
+    mkdirSync(join(cfg.workspace, '日记', '2026-12'), { recursive: true })
+    writeFileSync(join(cfg.workspace, '日记', '2026-12', '2026-12-10.md'), '## 甲\n\n今天整理了插件检索。\n', 'utf8')
+    const tools = []
+    const sections = []
+    const sctx = {
+      effect: (fn) => { const d = fn(); return () => { try { d && d() } catch { /* ignore */ } } },
+      systemPrompt: { section: (def) => { sections.push(def); return () => {} }, context: () => () => {}, getContextOrder: () => 100 },
+    }
+    const wctx = { effect: (fn) => { const d = fn(); return () => { try { d && d() } catch { /* ignore */ } } }, webServer: { register: () => () => {} } }
+    const ctx = {
+      on: () => () => {},
+      effect: (fn) => { const d = fn(); return () => { try { d && d() } catch { /* ignore */ } } },
+      inject: (deps, cb) => {
+        if (deps.includes('systemPrompt')) cb(sctx)
+        else if (deps.includes('webServer')) cb(wctx)
+      },
+      tools: { register: (t) => { tools.push(t) } },
+      workingDirectory: { get: () => '' },
+      logger: { info: () => {}, warn: () => {} },
+    }
+    // 多鱼配置：personas 非空 → 真正走进 chatWho/personaWhoNames 循环（TDZ 会被这里挡住）
+    await apply(ctx, {
+      workspace: cfg.workspace,
+      memoryDir: cfg.memoryDir,
+      autoExportChat: false,
+      chatExportDir: join(cfg.memoryDir, '对话记录'),
+      embeddingEnabled: false,
+      personas: [{ id: 'a', name: '甲', workspace: cfg.workspace }],
+    })
+    const tool = tools.find((t) => t.name === 'memory_search')
+    assert.ok(tool, 'memory_search 已注册（personas 启动未崩）')
+    const r = await tool.execute({ query: '整理了插件' })
+    const j = JSON.parse(JSON.stringify(r))
+    assert.ok(Array.isArray(j.results), 'results 是数组')
+    for (const item of j.results) {
+      assert.ok(!Object.keys(item).some((k) => k.startsWith('_')), '结果无 _ 内部键')
+      assert.ok(!Object.values(item).some((v) => v === undefined), '结果无 undefined')
+      if (String(item.file).includes('日记')) assert.equal(item.who, '甲', '日记 ## 甲 节归属甲')
+    }
+    if (j.results.length) assert.ok(String(r.text).includes('〔甲〕'), '渲染带〔甲〕归属')
+  } finally { clean(cfg) }
 })
