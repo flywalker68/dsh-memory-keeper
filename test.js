@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import {
   localDate, dayShift, scanDiaries, dirSizeKb, parseSchedule,
   scanStale, buildStatus, backupAndWrite, scanFactConflicts, scanNotes, oldestRelation,
-  pruneBackups, parseRelations, parseFacts, scanDueToday, listRelations, loadRelationsAll, extractWho, markNotified,
+  pruneBackups, parseRelations, parseFacts, scanDueToday, listRelations, loadRelationsAll, extractWho, markNotified, hasActionParen,
 } from './lib/state.js'
 import { grams, buildIndex, searchMemory, loadOrBuild, bumpMentions, mentionCount, mentionKey, bumpByUserText, chatChunks, readChatChunks, markSeen, resolveQueryDate, readChatDay, shiftDate, eligibleChunks, enrichResults, formatResultLines, lineDate, lineAllowed, clampTunables, rrfMerge, entityOfChunk, dateFetch, markTopicFreshness, annotateRelativeDates, clipAroundHit, weekdayOf, demoteSuperseded, residualMerge } from './lib/search.js'
 import { exportChatDay, copyDirTree, scanWorkspaces } from './lib/export-chat.js'
@@ -1960,4 +1960,19 @@ test('C-3 向量状态：失败→恢复→再失败（available/degraded/error 
     __setVectorStateForTest({ lastError: null })
     resetWarn()
   }
+})
+
+
+// ── 括号动作判定：技术括号不误报 ─────────────────────────────────────
+test('hasActionParen：技术括号不误报，动作括号与混合文本命中（v0.9.4）', () => {
+  // 技术/注脚括号 → false
+  assert.equal(hasActionParen('本次净减（净减 72）'), false, '数字括号不算动作')
+  assert.equal(hasActionParen('改了（`lib/search.js:505` 未动）'), false, '代码路径/冒号不算动作')
+  assert.equal(hasActionParen('BM25F（BM25F anchor）'), false, '连续英文不算动作')
+  assert.equal(hasActionParen('还没推（未推）'), false, '2 字不够 3 字下限，不算动作')
+  // 通用动作括号 → true（不依赖人设词表）
+  assert.equal(hasActionParen('（扶了扶眼镜）'), true)
+  assert.equal(hasActionParen('（尾巴一甩）'), true)
+  // 混合：技术 + 动作 → true（只要一个命中）
+  assert.equal(hasActionParen('净减（净减 72）之后（尾巴一甩）'), true)
 })
