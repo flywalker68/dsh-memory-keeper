@@ -2051,3 +2051,44 @@ test('检索归属集成：personas 循环 + memory_search 的 who 字段与 JSO
     if (j.results.length) assert.ok(String(r.text).includes('〔甲〕'), '渲染带〔甲〕归属')
   } finally { clean(cfg) }
 })
+
+test('writeFact 事实 ID 超过 99 自动进位且 parseFacts 能读三位 ID（GitHub #2）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fact-id100-'))
+  try {
+    const file = join(dir, '事实行.md')
+    writeFileSync(file, '- **2026-12-20** · 预置 〔事实:F261220-99〕\n', 'utf8')
+    const r1 = writeFact(file, { text: '第一百条', date: '2026-12-20' })
+    assert.equal(r1.id, 'F261220-100', '99 之后应生成 F261220-100')
+    const r2 = writeFact(file, { text: '第一百零一条', date: '2026-12-20' })
+    assert.equal(r2.id, 'F261220-101', '100 之后应生成 F261220-101')
+    const txt = readFileSync(file, 'utf8')
+    assert.equal((txt.match(/〔事实:F261220-100〕/g) || []).length, 1, '100 不重复生成')
+    const facts = parseFacts(dir, '2026-12-20')
+    assert.ok(facts.some((x) => x.id === 'F261220-100'), 'parseFacts 能读三位 ID')
+    assert.ok(facts.some((x) => x.id === 'F261220-101'), 'parseFacts 能读三位 ID')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('writeFact replaces 用三位 ID 精确匹配，不误伤子串（GitHub #2）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fact-rep100-'))
+  try {
+    const file = join(dir, '事实行.md')
+    writeFileSync(file, [
+      '- **2026-12-20** · 十 〔事实:F261220-10〕',
+      '- **2026-12-20** · 一百 〔事实:F261220-100〕',
+      '- **2026-12-20** · 一千 〔事实:F261220-1000〕',
+    ].join('\n') + '\n', 'utf8')
+    const r = writeFact(file, { text: '改到新版本', date: '2026-12-20', replaces: 'F261220-100' })
+    assert.ok(r.ok && r.replaced === 1, '只精确替换 F261220-100 一行')
+    const lines = readFileSync(file, 'utf8').split('\n')
+    assert.ok(lines.find((l) => l.includes('〔事实:F261220-100〕')).includes('已取代'), 'F261220-100 被标已取代')
+    assert.ok(!lines.find((l) => l.includes('〔事实:F261220-1000〕')).includes('已取代'), 'F261220-1000 不被误伤')
+    assert.ok(!lines.find((l) => l.includes('〔事实:F261220-10〕')).includes('已取代'), 'F261220-10 不被误伤')
+    // 子串前缀 F261220-10 也不能命中 F261220-100
+    const r2 = writeFact(file, { text: '再改', date: '2026-12-20', replaces: 'F261220-10' })
+    assert.ok(r2.ok && r2.replaced === 1, '精确命中 F261220-10 一行')
+    const lines2 = readFileSync(file, 'utf8').split('\n')
+    assert.ok(lines2.find((l) => l.includes('〔事实:F261220-10〕')).includes('已取代'), 'F261220-10 被标已取代')
+    assert.ok(!lines2.find((l) => l.includes('〔事实:F261220-1000〕')).includes('已取代'), 'F261220-1000 仍未被误伤')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
